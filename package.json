@@ -52,6 +52,7 @@
     "d3-scale": "1 - 4",
     "d3-scale-chromatic": "1 - 3",
     "data-bind-mapper": "1",
+    "index-array-by": "1",
     "kapsule": "^1.16",
     "ngraph.forcelayout": "3",
     "ngraph.graph": "20",

@@ -156,6 +156,8 @@ export declare class ThreeForceGraphGeneric<ChainableInstance, N extends NodeObj
   nodeThreeObjectExtend(extendAccessor: NodeAccessor<boolean, N>): ChainableInstance;
   nodePositionUpdate(): NodePositionUpdateFn<N> | null;
   nodePositionUpdate(updateFn: NodePositionUpdateFn<N>): ChainableInstance;
+  optimizeNodeRendering(): NodeAccessor<boolean, N>;
+  optimizeNodeRendering(enabledAccessor: NodeAccessor<boolean, N>): ChainableInstance;
 
   // Link styling
   linkVisibility(): LinkAccessor<boolean, N, L>;

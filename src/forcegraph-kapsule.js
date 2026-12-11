@@ -1,6 +1,7 @@
 import {
   Group,
   Mesh,
+  InstancedMesh,
   MeshLambertMaterial,
   Color,
   BufferGeometry,
@@ -23,6 +24,7 @@ const three = window.THREE
   : {
     Group,
     Mesh,
+    InstancedMesh,
     MeshLambertMaterial,
     Color,
     BufferGeometry,
@@ -54,6 +56,7 @@ const ngraph = { graph, forcelayout };
 
 import Kapsule from 'kapsule';
 import accessorFn from 'accessor-fn';
+import indexBy from 'index-array-by';
 
 import { min as d3Min, max as d3Max } from 'd3-array';
 
@@ -71,7 +74,6 @@ const setAttributeFn = new three.BufferGeometry().setAttribute ? 'setAttribute' 
 const applyMatrix4Fn = new three.BufferGeometry().applyMatrix4 ? 'applyMatrix4' : 'applyMatrix';
 
 export default Kapsule({
-
   props: {
     jsonUrl: {
       onChange: function(jsonUrl, state) {
@@ -158,6 +160,7 @@ export default Kapsule({
     linkDirectionalParticleColor: {},
     linkDirectionalParticleResolution: { default: 4 }, // how many slice segments in the particle sphere's circumference
     linkDirectionalParticleThreeObject: {},
+    optimizeNodeRendering: { default: false },
     forceEngine: { default: 'd3' }, // d3 or ngraph
     d3AlphaMin: { default: 0 },
     d3AlphaDecay: { default: 0.0228, triggerUpdate: false, onChange(alphaDecay, state) { state.d3ForceLayout.alphaDecay(alphaDecay) }},
@@ -211,6 +214,7 @@ export default Kapsule({
     },
     tickFrame: function(state) {
       const isD3Sim = state.forceEngine !== 'ngraph';
+      const getPos = isD3Sim ? node => node : node => state.layout.getNodePosition(node[state.nodeId]);
 
       if (state.engineRunning && state.layout) { layoutTick(); }
       updateArrows();
@@ -235,12 +239,10 @@ export default Kapsule({
 
         const nodeThreeObjectExtendAccessor = accessorFn(state.nodeThreeObjectExtend);
 
-        // Update nodes position
+        // Update individual nodes position
         state.nodeDataMapper.entries().forEach(([node, obj]) => {
           if (!obj) return;
-
-          const pos = isD3Sim ? node : state.layout.getNodePosition(node[state.nodeId]);
-
+          const pos = getPos(node);
           const extendedObj = nodeThreeObjectExtendAccessor(node);
           if (!state.nodePositionUpdate
             || !state.nodePositionUpdate(extendedObj ? obj.children[0] : obj, { x: pos.x, y: pos.y, z: pos.z }, node) // pass child custom object if extending the default
@@ -249,6 +251,16 @@ export default Kapsule({
             obj.position.y = pos.y || 0;
             obj.position.z = pos.z || 0;
           }
+        });
+
+        // Update meshed nodes position
+        const mat4 = new three.Matrix4();
+        state.instancedNodesDataMapper.entries().forEach(([nodesGroup, mesh]) => {
+          nodesGroup.forEach((node, idx) => {
+            const pos = getPos(node);
+            mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
+          });
+          mesh.instanceMatrix.needsUpdate = true;
         });
 
         // Update links position
@@ -594,7 +606,9 @@ export default Kapsule({
         }
         return bboxes.concat(...(obj.children || [])
           .filter(obj => !obj.hasOwnProperty('__graphObjType') ||
-            (obj.__graphObjType === 'node' && nodeFilter(obj.__data)) // exclude filtered out nodes
+            (obj.__graphObjType === 'node' && (obj.isInstancedMesh
+              ? obj.__data.some(nodeFilter)
+              : nodeFilter(obj.__data))) // exclude filtered out nodes
           )
           .map(getBboxes));
       })(state.graphScene);
@@ -629,6 +643,32 @@ export default Kapsule({
     state.linkDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__lineObj' });
     state.arrowDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__arrowObj' });
     state.particlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__photonsObj' });
+
+    state.instancedNodesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedNodeObj' })
+      .onCreateObj(nodes => {
+        const mesh = new three.InstancedMesh(
+          new three.SphereGeometry(1, state.nodeResolution, state.nodeResolution),
+          undefined,
+          nodes.length
+        );
+
+        // Link instanced mesh to each datum
+        nodes.forEach((d, idx) => {
+          d.__instancedNodeObj = mesh;
+          d.__nodeObjInstanceId = idx;
+        });
+
+        mesh.__graphObjType = 'node'; // Add object type
+
+        return mesh;
+      })
+      .onRemoveObj((mesh, nodes) => {
+        nodes.forEach(d => {
+          if (d.__instancedNodeObj !== mesh) return;
+          delete d.__instancedNodeObj;
+          delete d.__nodeObjInstanceId;
+        });
+      });
   },
 
   update(state, changedProps) {
@@ -646,6 +686,20 @@ export default Kapsule({
       autoColorObjects(state.graphData.links, accessorFn(state.linkAutoColorBy), state.linkColor);
     }
 
+    const materialCache = {};
+    const getMaterial = color => {
+      if (!materialCache.hasOwnProperty(color)) {
+        const materialColor = new three.Color(colorStr2Hex(color));
+        const opacity = state.nodeOpacity * colorAlpha(color);
+        materialCache[color] = new three.MeshLambertMaterial({
+          color: materialColor,
+          transparent: opacity < 1,
+          opacity
+        });
+      }
+      return materialCache[color];
+    }
+
     // Digest nodes WebGL objects
     if (state._flushObjects || hasAnyPropChanged([
       'graphData',
@@ -656,35 +710,40 @@ export default Kapsule({
       'nodeVisibility',
       'nodeRelSize',
       'nodeResolution',
-      'nodeOpacity'
+      'nodeOpacity',
+      'optimizeNodeRendering'
     ])) {
       const customObjectAccessor = accessorFn(state.nodeThreeObject);
       const customObjectExtendAccessor = accessorFn(state.nodeThreeObjectExtend);
       const valAccessor = accessorFn(state.nodeVal);
-      const colorAccessor = accessorFn(state.nodeColor);
+      const radiusAccessor = d => Math.cbrt(valAccessor(d) || 1) * state.nodeRelSize;
+      const _colorAccessor = accessorFn(state.nodeColor);
+      const colorAccessor = node => _colorAccessor(node) || '#ffffaa';
       const visibilityAccessor = accessorFn(state.nodeVisibility);
+      const optimizeNodeRenderingAccessor = accessorFn(state.optimizeNodeRendering);
 
-      const sphereGeometries = {}; // indexed by node value
-      const sphereMaterials = {}; // indexed by color
+      const visibleNodes = state.graphData.nodes.filter(visibilityAccessor);
+      const instancedNodes = visibleNodes.filter(node => optimizeNodeRenderingAccessor(node) && !customObjectAccessor(node));
+      const individualNodes = visibleNodes.filter(node => !instancedNodes.includes(node));
 
+      // Individual nodes
       if (state._flushObjects || hasAnyPropChanged([
         // recreate objects if any of these props have changed
         'nodeThreeObject',
         'nodeThreeObjectExtend'
       ])) state.nodeDataMapper.clear();
 
+      const sphereGeometriesCache = {}; // indexed by radius
       state.nodeDataMapper
         .onCreateObj(node => {
           let customObj = customObjectAccessor(node);
           const extendObj = customObjectExtendAccessor(node);
-
           if (customObj && state.nodeThreeObject === customObj) {
             // clone object if it's a shared object among all nodes
             customObj = customObj.clone();
           }
 
           let obj;
-
           if (customObj && !extendObj) {
             obj = customObj;
           } else { // Add default object (sphere mesh)
@@ -702,44 +761,43 @@ export default Kapsule({
         })
         .onUpdateObj((obj, node) => {
           if (obj.__graphDefaultObj) { // bypass internal updates for custom node objects
-            const val = valAccessor(node) || 1;
-            const radius = Math.cbrt(val) * state.nodeRelSize;
+            const radius = radiusAccessor(node);
             const numSegments = state.nodeResolution;
-
             if (!obj.geometry.type.match(/^Sphere(Buffer)?Geometry$/)
               || obj.geometry.parameters.radius !== radius
               || obj.geometry.parameters.widthSegments !== numSegments
             ) {
-              if (!sphereGeometries.hasOwnProperty(val)) {
-                sphereGeometries[val] = new three.SphereGeometry(radius, numSegments, numSegments);
+              if (!sphereGeometriesCache.hasOwnProperty(radius)) {
+                sphereGeometriesCache[radius] = new three.SphereGeometry(radius, numSegments, numSegments);
               }
-
               obj.geometry.dispose();
-              obj.geometry = sphereGeometries[val];
+              obj.geometry = sphereGeometriesCache[radius];
             }
 
-            const color = colorAccessor(node);
-            const materialColor = new three.Color(colorStr2Hex(color || '#ffffaa'));
-            const opacity = state.nodeOpacity * colorAlpha(color);
-
-            if (obj.material.type !== 'MeshLambertMaterial'
-              || !obj.material.color.equals(materialColor)
-              || obj.material.opacity !== opacity
-            ) {
-              if (!sphereMaterials.hasOwnProperty(color)) {
-                sphereMaterials[color] = new three.MeshLambertMaterial({
-                  color: materialColor,
-                  transparent: true,
-                  opacity
-                });
-              }
-
+            if (obj.material.type !== 'MeshLambertMaterial') {
               obj.material.dispose();
-              obj.material = sphereMaterials[color];
+              obj.material = getMaterial(colorAccessor(node));
             }
           }
         })
-        .digest(state.graphData.nodes.filter(visibilityAccessor));
+        .digest(individualNodes);
+
+      // Instanced mesh nodes
+      const instancedNodesGroups = new Map(Object.entries(indexBy(instancedNodes, colorAccessor)).map(e => e.reverse()));
+      state.instancedNodesDataMapper
+        .onUpdateObj((mesh, nodes) => {
+          // Set scaling matrices
+          const mat4 = new three.Matrix4();
+          nodes.forEach((d, idx) => {
+            const r = radiusAccessor(d);
+            mesh.setMatrixAt(idx, mat4.makeScale(r, r, r));
+          });
+
+          // Assign material
+          mesh.material?.dispose();
+          mesh.material = getMaterial(instancedNodesGroups.get(nodes));
+        })
+        .digest([...instancedNodesGroups.keys()]);
     }
 
     // Digest links WebGL objects
