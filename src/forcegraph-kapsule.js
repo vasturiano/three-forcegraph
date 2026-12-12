@@ -413,7 +413,7 @@ export default Kapsule({
             for (let segment = 0; segment < numSegments; segment++) {
               const from = curvePoints ? curvePoints[segment] : start;
               const to = curvePoints ? curvePoints[segment + 1] : end;
-              setInstanceTransform(state, mesh, offset + segment, from, to, true, r);
+              setInstanceTransform(mesh, offset + segment, from, to, true, r);
             }
             offset += numSegments;
           });
@@ -1359,10 +1359,10 @@ function setInstanceTransform(state, mesh, instanceIndex, start, end, stretch = 
   const endPosition = new three.Vector3(end.x, end.y || 0, end.z || 0);
   const length = startPosition.distanceTo(endPosition);
   const target = endPosition.clone();
-  state.graphScene.localToWorld(target);
+  mesh.parent.localToWorld(target);
 
   const transform = new three.Group();
-  transform.parent = state.graphScene; // respect scene orientation in lookat
+  transform.parent = mesh.parent; // respect scene orientation in lookat
   transform.position.copy(startPosition);
   transform.lookAt(target);
   transform.scale.set(r, r, stretch ? length * 1.01 : 1);
