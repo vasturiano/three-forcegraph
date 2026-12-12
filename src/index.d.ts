@@ -1,4 +1,4 @@
-import { Object3D, Material } from 'three';
+import { Object3D, Material, Intersection } from 'three';
 
 export interface GraphData<N = NodeObject, L = LinkObject<N>> {
   nodes: N[];
@@ -207,6 +207,8 @@ export declare class ThreeForceGraphGeneric<ChainableInstance, N extends NodeObj
   linkDirectionalParticleThreeObject(): LinkAccessor<Object3D, N, L>;
   linkDirectionalParticleThreeObject(object: LinkAccessor<Object3D, N, L>): ChainableInstance;
   emitParticle(link: L): ChainableInstance;
+  optimizeLinkRendering(): LinkAccessor<boolean, N, L>;
+  optimizeLinkRendering(enabledAccessor: LinkAccessor<boolean, N, L>): ChainableInstance;
 
   // Force engine configuration
   forceEngine(): ForceEngine;
@@ -254,6 +256,7 @@ export declare class ThreeForceGraphGeneric<ChainableInstance, N extends NodeObj
 
   // Utilities
   getGraphBbox(nodeFilter?: (node: N) => boolean): { x: [number, number], y: [number, number], z: [number,number] };
+  getIntersectionData(intersection: Intersection<Object3D>): N | L | null;
 }
 
 declare class ThreeForceGraph<NodeType = NodeObject, LinkType = LinkObject<NodeType>> extends ThreeForceGraphGeneric<ThreeForceGraph<NodeType, LinkType>, NodeType, LinkType> {}

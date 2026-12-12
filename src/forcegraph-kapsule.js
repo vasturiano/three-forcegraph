@@ -13,6 +13,7 @@ import {
   TubeGeometry,
   ConeGeometry,
   Line,
+  LineSegments,
   LineBasicMaterial,
   QuadraticBezierCurve3,
   CubicBezierCurve3,
@@ -36,6 +37,7 @@ const three = window.THREE
     TubeGeometry,
     ConeGeometry,
     Line,
+    LineSegments,
     LineBasicMaterial,
     QuadraticBezierCurve3,
     CubicBezierCurve3,
@@ -68,6 +70,7 @@ import getDagDepths from './utils/dagDepths';
 //
 
 const DAG_LEVEL_NODE_RATIO = 2;
+const CURVE_NUM_SEGMENTS = 30;
 
 // support multiple method names for backwards threejs compatibility
 const setAttributeFn = new three.BufferGeometry().setAttribute ? 'setAttribute' : 'addAttribute';
@@ -143,7 +146,7 @@ export default Kapsule({
     linkOpacity: { default: 0.2 },
     linkWidth: {}, // Rounded to nearest decimal. For falsy values use dimensionless line with 1px regardless of distance.
     linkResolution: { default: 6 }, // how many radial segments in each line tube's geometry
-    linkCurvature: { default: 0, triggerUpdate: false }, // line curvature radius (0: straight, 1: semi-circle)
+    linkCurvature: { default: 0 }, // line curvature radius (0: straight, 1: semi-circle)
     linkCurveRotation: { default: 0, triggerUpdate: false }, // line curve rotation along the line axis (0: interection with XY plane, PI: upside down)
     linkMaterial: {},
     linkThreeObject: {},
@@ -162,6 +165,7 @@ export default Kapsule({
     linkDirectionalParticleThreeObject: {},
     optimizeNodeRendering: { default: false },
     forceEngine: { default: 'd3' }, // d3 or ngraph
+    optimizeLinkRendering: { default: false },
     d3AlphaMin: { default: 0 },
     d3AlphaDecay: { default: 0.0228, triggerUpdate: false, onChange(alphaDecay, state) { state.d3ForceLayout.alphaDecay(alphaDecay) }},
     d3AlphaTarget: { default: 0, triggerUpdate: false, onChange(alphaTarget, state) { state.d3ForceLayout.alphaTarget(alphaTarget) }},
@@ -214,7 +218,13 @@ export default Kapsule({
     },
     tickFrame: function(state) {
       const isD3Sim = state.forceEngine !== 'ngraph';
-      const getPos = isD3Sim ? node => node : node => state.layout.getNodePosition(node[state.nodeId]);
+      const getNodePos = isD3Sim ? node => node : node => state.layout.getNodePosition(node[state.nodeId]);
+      const getLinkPos = isD3Sim
+        ? link => [link.source, link.target]
+        : link => {
+          const l = state.layout.getLinkPosition(state.layout.graph.getLink(link.source, link.target).id);
+          return [l.from, l.to];
+        }
 
       if (state.engineRunning && state.layout) { layoutTick(); }
       updateArrows();
@@ -242,7 +252,7 @@ export default Kapsule({
         // Update individual nodes position
         state.nodeDataMapper.entries().forEach(([node, obj]) => {
           if (!obj) return;
-          const pos = getPos(node);
+          const pos = getNodePos(node);
           const extendedObj = nodeThreeObjectExtendAccessor(node);
           if (!state.nodePositionUpdate
             || !state.nodePositionUpdate(extendedObj ? obj.children[0] : obj, { x: pos.x, y: pos.y, z: pos.z }, node) // pass child custom object if extending the default
@@ -257,7 +267,7 @@ export default Kapsule({
         const mat4 = new three.Matrix4();
         state.instancedNodesDataMapper.entries().forEach(([nodesGroup, mesh]) => {
           nodesGroup.forEach((node, idx) => {
-            const pos = getPos(node);
+            const pos = getNodePos(node);
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
           mesh.instanceMatrix.needsUpdate = true;
@@ -268,15 +278,11 @@ export default Kapsule({
         const linkCurvatureAccessor = accessorFn(state.linkCurvature);
         const linkCurveRotationAccessor = accessorFn(state.linkCurveRotation);
         const linkThreeObjectExtendAccessor = accessorFn(state.linkThreeObjectExtend);
+
         state.linkDataMapper.entries().forEach(([link, lineObj]) => {
           if (!lineObj) return;
 
-          const pos = isD3Sim
-            ? link
-            : state.layout.getLinkPosition(state.layout.graph.getLink(link.source, link.target).id);
-          const start = pos[isD3Sim ? 'source' : 'from'];
-          const end = pos[isD3Sim ? 'target' : 'to'];
-
+          const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
           calcLinkCurve(link); // calculate link curve for all links, including custom replaced, so it can be used in directional functionality
@@ -291,7 +297,7 @@ export default Kapsule({
             return;
           }
 
-          const curveResolution = 30; // # line segments
+          const curveResolution = CURVE_NUM_SEGMENTS; // # line segments
           const curve = link.__curve;
 
           // select default line obj if it's an extended group
@@ -330,9 +336,7 @@ export default Kapsule({
                 const linkWidth = Math.ceil(linkWidthAccessor(link) * 10) / 10;
                 const r = linkWidth / 2;
 
-                const geometry = new three.CylinderGeometry(r, r, 1, state.linkResolution, 1, false);
-                geometry[applyMatrix4Fn](new three.Matrix4().makeTranslation(0, 1 / 2, 0));
-                geometry[applyMatrix4Fn](new three.Matrix4().makeRotationX(Math.PI / 2));
+                const geometry = createLinkCylinderGeometry(r, state.linkResolution);
 
                 line.geometry.dispose();
                 line.geometry = geometry;
@@ -369,15 +373,57 @@ export default Kapsule({
           }
         });
 
+        state.linkBundledSegmentsDataMapper.entries().forEach(([linksGroup, segmentsObj]) => {
+          const positions = segmentsObj.geometry.getAttribute('position');
+          let offset = 0;
+          linksGroup.forEach(link => {
+            const [start, end] = getLinkPos(link);
+            if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return;
+
+            calcLinkCurve(link);
+            const numSegments = link.__curve ? CURVE_NUM_SEGMENTS : 1;
+            const curvePoints = link.__curve?.getPoints(numSegments);
+            for (let segment = 0; segment < numSegments; segment++) {
+              const from = curvePoints ? curvePoints[segment] : start;
+              const to = curvePoints ? curvePoints[segment + 1] : end;
+              const vertexOffset = (offset + segment) * 6;
+              positions.array[vertexOffset] = from.x;
+              positions.array[vertexOffset + 1] = from.y || 0;
+              positions.array[vertexOffset + 2] = from.z || 0;
+              positions.array[vertexOffset + 3] = to.x;
+              positions.array[vertexOffset + 4] = to.y || 0;
+              positions.array[vertexOffset + 5] = to.z || 0;
+            }
+            offset += numSegments;
+          });
+          positions.needsUpdate = true;
+        });
+
+        state.instancedLinksDataMapper.entries().forEach(([linksGroup, mesh]) => {
+          let offset = 0;
+          linksGroup.forEach((link, idx) => {
+            const [start, end] = getLinkPos(link);
+            if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return;
+
+            const r = mesh.__radii[idx];
+
+            calcLinkCurve(link);
+            const numSegments = link.__curve ? CURVE_NUM_SEGMENTS : 1;
+            const curvePoints = link.__curve?.getPoints(numSegments);
+            for (let segment = 0; segment < numSegments; segment++) {
+              const from = curvePoints ? curvePoints[segment] : start;
+              const to = curvePoints ? curvePoints[segment + 1] : end;
+              setInstanceTransform(state, mesh, offset + segment, from, to, true, r);
+            }
+            offset += numSegments;
+          });
+          mesh.instanceMatrix.needsUpdate = true;
+        });
+
         //
 
         function calcLinkCurve(link) {
-          const pos = isD3Sim
-            ? link
-            : state.layout.getLinkPosition(state.layout.graph.getLink(link.source, link.target).id);
-          const start = pos[isD3Sim ? 'source' : 'from'];
-          const end = pos[isD3Sim ? 'target' : 'to'];
-
+          const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
           const curvature = linkCurvatureAccessor(link);
@@ -435,12 +481,7 @@ export default Kapsule({
         state.arrowDataMapper.entries().forEach(([link, arrowObj]) => {
           if (!arrowObj) return;
 
-          const pos = isD3Sim
-            ? link
-            : state.layout.getLinkPosition(state.layout.graph.getLink(link.source, link.target).id);
-          const start = pos[isD3Sim ? 'source' : 'from'];
-          const end = pos[isD3Sim ? 'target' : 'to'];
-
+          const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
           const startR = Math.cbrt(Math.max(0, nodeValAccessor(start) || 1)) * state.nodeRelSize;
@@ -489,12 +530,7 @@ export default Kapsule({
 
           if ((!singleHopPhotons || !singleHopPhotons.length) && (!cyclePhotons || !cyclePhotons.length)) return;
 
-          const pos = isD3Sim
-            ? link
-            : state.layout.getLinkPosition(state.layout.graph.getLink(link.source, link.target).id);
-          const start = pos[isD3Sim ? 'source' : 'from'];
-          const end = pos[isD3Sim ? 'target' : 'to'];
-
+          const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
           const particleSpeed = particleSpeedAccessor(link);
@@ -591,6 +627,31 @@ export default Kapsule({
 
       return this;
     },
+    getIntersectionData: function(state, intersection) {
+      if (!intersection || !intersection.object) return null;
+
+      let obj = intersection.object;
+      while (obj) {
+        const isManaged = obj.__graphObjType === 'node'
+          || obj.__graphObjType === 'link'
+          || !!obj.__linkThreeObjType;
+        if (isManaged) {
+          const data = obj.__data;
+          if (Array.isArray(data)) {
+            let idx = (obj.isLineSegments || obj.type === 'LineSegments') ? intersection.index : intersection.instanceId;
+            (obj.hasOwnProperty('__dataIdxMap')) && (idx = obj.__dataIdxMap[idx]);
+
+            return Number.isInteger(idx) && idx >= 0 && idx < data.length
+              ? data[idx]
+              : null;
+          }
+          return data || null;
+        }
+        obj = obj.parent;
+      }
+
+      return null;
+    },
     getGraphBbox: function(state, nodeFilter = () => true) {
       if (!state.initialised) return null;
 
@@ -654,8 +715,8 @@ export default Kapsule({
 
         // Link instanced mesh to each datum
         nodes.forEach((d, idx) => {
-          d.__instancedNodeObj = mesh;
-          d.__nodeObjInstanceId = idx;
+          d.__bundledObj = mesh;
+          d.__objInstanceId = idx;
         });
 
         mesh.__graphObjType = 'node'; // Add object type
@@ -664,9 +725,88 @@ export default Kapsule({
       })
       .onRemoveObj((mesh, nodes) => {
         nodes.forEach(d => {
-          if (d.__instancedNodeObj !== mesh) return;
-          delete d.__instancedNodeObj;
-          delete d.__nodeObjInstanceId;
+          if (d.__bundledObj !== mesh) return;
+          delete d.__bundledObj;
+          delete d.__objInstanceId;
+        });
+      });
+
+    state.linkBundledSegmentsDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__bundledLineSegmentsObj' })
+      .onCreateObj(links => {
+        const curvatureAccessor = accessorFn(state.linkCurvature);
+
+        const dataIdxMap = [];
+        let segCnt = 0;
+        links.forEach((link, idx) => {
+          const numSegments = curvatureAccessor(link) ? CURVE_NUM_SEGMENTS : 1;
+          link.__objSegmentOffset = segCnt;
+          link.__objSegmentCount = numSegments;
+          segCnt += numSegments;
+          dataIdxMap.push(...Array(numSegments).fill(idx));
+        });
+
+        const segmentsObj = new three.LineSegments();
+        segmentsObj.renderOrder = 10; // Prevent visual glitches of dark lines on top of nodes by rendering them last
+        segmentsObj.frustumCulled = false;
+
+        const positions = new three.BufferAttribute(new Float32Array(segCnt * 2 * 3), 3);
+        if (three.DynamicDrawUsage) positions.setUsage(three.DynamicDrawUsage);
+        segmentsObj.geometry[setAttributeFn]('position', positions);
+
+        segmentsObj.__dataIdxMap = dataIdxMap;
+
+        // Link segments object to each datum
+        links.forEach(d => d.__bundledObj = segmentsObj);
+
+        segmentsObj.__graphObjType = 'link'; // Add object type
+
+        return segmentsObj;
+      })
+      .onRemoveObj((segmentsObj, links) => {
+        links.forEach(d => {
+          if (d.__bundledObj !== segmentsObj) return;
+          delete d.__bundledObj;
+          delete d.__objSegmentOffset;
+          delete d.__objSegmentCount;
+        });
+      });
+
+    state.instancedLinksDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedLinkObj' })
+      .onCreateObj(links => {
+        const curvatureAccessor = accessorFn(state.linkCurvature);
+
+        const dataIdxMap = [];
+        let segCnt = 0;
+        links.forEach((link, idx) => {
+          const numSegments = curvatureAccessor(link) ? CURVE_NUM_SEGMENTS : 1;
+          link.__objSegmentOffset = segCnt;
+          link.__objSegmentCount = numSegments;
+          segCnt += numSegments;
+          dataIdxMap.push(...Array(numSegments).fill(idx));
+        });
+
+        const hasCurves = segCnt > links.length;
+        const geometry = createLinkCylinderGeometry(1, state.linkResolution, hasCurves);
+
+        const mesh = new three.InstancedMesh(geometry, undefined, segCnt);
+        mesh.renderOrder = 10; // Prevent visual glitches of dark lines on top of nodes by rendering them last
+        mesh.frustumCulled = false;
+
+        mesh.__dataIdxMap = dataIdxMap;
+
+        // Link segments object to each datum
+        links.forEach(d => d.__bundledObj = mesh);
+
+        mesh.__graphObjType = 'link'; // Add object type
+
+        return mesh;
+      })
+      .onRemoveObj((mesh, links) => {
+        links.forEach(d => {
+          if (d.__bundledObj !== mesh) return;
+          delete d.__bundledObj;
+          delete d.__objSegmentOffset;
+          delete d.__objSegmentCount;
         });
       });
   },
@@ -774,10 +914,8 @@ export default Kapsule({
               obj.geometry = sphereGeometriesCache[radius];
             }
 
-            if (obj.material.type !== 'MeshLambertMaterial') {
-              obj.material.dispose();
-              obj.material = getMaterial(colorAccessor(node));
-            }
+            obj.material?.dispose();
+            obj.material = getMaterial(colorAccessor(node));
           }
         })
         .digest(individualNodes);
@@ -810,6 +948,7 @@ export default Kapsule({
       'linkWidth',
       'linkVisibility',
       'linkResolution',
+      'linkCurvature',
       'linkOpacity',
       'linkDirectionalArrowLength',
       'linkDirectionalArrowColor',
@@ -818,20 +957,49 @@ export default Kapsule({
       'linkDirectionalParticleWidth',
       'linkDirectionalParticleColor',
       'linkDirectionalParticleResolution',
-      'linkDirectionalParticleThreeObject'
+      'linkDirectionalParticleThreeObject',
+      'optimizeLinkRendering'
     ])) {
       const customObjectAccessor = accessorFn(state.linkThreeObject);
       const customObjectExtendAccessor = accessorFn(state.linkThreeObjectExtend);
       const customMaterialAccessor = accessorFn(state.linkMaterial);
       const visibilityAccessor = accessorFn(state.linkVisibility);
-      const colorAccessor = accessorFn(state.linkColor);
+      const _colorAccessor = accessorFn(state.linkColor);
+      const colorAccessor = d => _colorAccessor(d) || '#f0f0f0';
       const widthAccessor = accessorFn(state.linkWidth);
+      const cylinderRadiusAccessor = d => Math.ceil(+widthAccessor(d) / 2 * 10) / 10;
+      const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
-      const cylinderGeometries = {}; // indexed by link width
-      const lambertLineMaterials = {}; // for cylinder objects, indexed by link color
-      const basicLineMaterials = {}; // for line objects, indexed by link color
+      const lineMaterialCache = {};
+      const lambertMaterialCache = {};
+      const getLinkMaterial = (color, lineMaterial = true) => {
+        const cache = lineMaterial ? lineMaterialCache : lambertMaterialCache;
+        if (!cache.hasOwnProperty(color)) {
+          const materialColor = new three.Color(colorStr2Hex(color));
+          const opacity = state.linkOpacity * colorAlpha(color);
+          const Material = lineMaterial ? three.LineBasicMaterial : three.MeshLambertMaterial;
+          cache[color] = new Material({
+            color: materialColor,
+            transparent: opacity < 1,
+            opacity,
+            depthWrite: opacity >= 1 // Prevent transparency issues
+          });
+        }
+        return cache[color];
+      }
 
       const visibleLinks = state.graphData.links.filter(visibilityAccessor);
+      const bundledLinks = visibleLinks.filter(link =>
+        optimizeLinkRenderingAccessor(link)
+        && !customObjectAccessor(link)
+        && !customObjectExtendAccessor(link)
+        && !customMaterialAccessor(link)
+        && !state.linkPositionUpdate
+      );
+      const bundledSegmentLinks = bundledLinks.filter(link => !widthAccessor(link));
+      const instancedLinks = bundledLinks.filter(link => widthAccessor(link));
+      const bundledLinkSet = new Set(bundledLinks);
+      const individualLinks = visibleLinks.filter(link => !bundledLinkSet.has(link));
 
       // lines digest cycle
       if (state._flushObjects || hasAnyPropChanged([
@@ -840,6 +1008,8 @@ export default Kapsule({
         'linkThreeObjectExtend',
         'linkWidth'
       ])) state.linkDataMapper.clear();
+
+      const cylinderGeometriesCache = {}; // indexed by link radius
 
       state.linkDataMapper
         .onRemoveObj(obj => {
@@ -904,27 +1074,19 @@ export default Kapsule({
             // select default object if it's an extended group
             const obj = updObj.children.length ? updObj.children[0] : updObj;
 
-            const linkWidth = Math.ceil(widthAccessor(link) * 10) / 10;
-
-            const useCylinder = !!linkWidth;
+            const linkR = cylinderRadiusAccessor(link);
+            const useCylinder = !!linkR;
 
             if (useCylinder) {
-              const r = linkWidth / 2;
-              const numSegments = state.linkResolution;
-
               if (!obj.geometry.type.match(/^Cylinder(Buffer)?Geometry$/)
-                || obj.geometry.parameters.radiusTop !== r
-                || obj.geometry.parameters.radialSegments !== numSegments
+                || obj.geometry.parameters.radiusTop !== linkR
+                || obj.geometry.parameters.radialSegments !== state.linkResolution
               ) {
-                if (!cylinderGeometries.hasOwnProperty(linkWidth)) {
-                  const geometry = new three.CylinderGeometry(r, r, 1, numSegments, 1, false);
-                  geometry[applyMatrix4Fn](new three.Matrix4().makeTranslation(0, 1 / 2, 0));
-                  geometry[applyMatrix4Fn](new three.Matrix4().makeRotationX(Math.PI / 2));
-                  cylinderGeometries[linkWidth] = geometry;
+                if (!cylinderGeometriesCache.hasOwnProperty(linkR)) {
+                  cylinderGeometriesCache[linkR] = createLinkCylinderGeometry(linkR, state.linkResolution);
                 }
-
                 obj.geometry.dispose();
-                obj.geometry = cylinderGeometries[linkWidth];
+                obj.geometry = cylinderGeometriesCache[linkR];
               }
             }
 
@@ -932,32 +1094,35 @@ export default Kapsule({
             if (customMaterial) {
               obj.material = customMaterial;
             } else {
-              const color = colorAccessor(link);
-              const materialColor = new three.Color(colorStr2Hex(color || '#f0f0f0'));
-              const opacity = state.linkOpacity * colorAlpha(color);
-
-              const materialType = useCylinder ? 'MeshLambertMaterial' : 'LineBasicMaterial';
-              if (obj.material.type !== materialType
-                || !obj.material.color.equals(materialColor)
-                || obj.material.opacity !== opacity
-              ) {
-                const lineMaterials = useCylinder ? lambertLineMaterials : basicLineMaterials;
-                if (!lineMaterials.hasOwnProperty(color)) {
-                  lineMaterials[color] = new three[materialType]({
-                    color: materialColor,
-                    transparent: opacity < 1,
-                    opacity,
-                    depthWrite: opacity >= 1 // Prevent transparency issues
-                  });
-                }
-
-                obj.material.dispose();
-                obj.material = lineMaterials[color];
-              }
+              obj.material?.dispose();
+              obj.material = getLinkMaterial(colorAccessor(link), !useCylinder);
             }
           }
         })
-        .digest(visibleLinks)
+        .digest(individualLinks);
+
+      // bundled segment links
+      const bundledSegmentGroups = new Map(Object.entries(indexBy(bundledSegmentLinks, colorAccessor)).map(e => e.reverse()));
+      state.linkBundledSegmentsDataMapper
+        .onUpdateObj((segmentsObj, links) => {
+          // Assign material
+          segmentsObj.material?.dispose();
+          segmentsObj.material = getLinkMaterial(bundledSegmentGroups.get(links), true);
+        })
+        .digest([...bundledSegmentGroups.keys()]);
+
+      // instanced links
+      const instancedLinksGroups = new Map(Object.entries(indexBy(instancedLinks, colorAccessor)).map(e => e.reverse()));
+      state.instancedLinksDataMapper
+        .onUpdateObj((mesh, links) => {
+          // Cache line widths
+          mesh.__radii = links.map(cylinderRadiusAccessor);
+
+          // Assign material
+          mesh.material?.dispose();
+          mesh.material = getLinkMaterial(instancedLinksGroups.get(links), false);
+        })
+        .digest([...instancedLinksGroups.keys()]);
 
       // Arrows digest cycle
       if (state.linkDirectionalArrowLength || changedProps.hasOwnProperty('linkDirectionalArrowLength')) {
@@ -1186,3 +1351,28 @@ export default Kapsule({
     state.onFinishUpdate();
   }
 });
+
+//
+
+function setInstanceTransform(state, mesh, instanceIndex, start, end, stretch = false, r = 1) {
+  const startPosition = new three.Vector3(start.x, start.y || 0, start.z || 0);
+  const endPosition = new three.Vector3(end.x, end.y || 0, end.z || 0);
+  const length = startPosition.distanceTo(endPosition);
+  const target = endPosition.clone();
+  state.graphScene.localToWorld(target);
+
+  const transform = new three.Group();
+  transform.parent = state.graphScene; // respect scene orientation in lookat
+  transform.position.copy(startPosition);
+  transform.lookAt(target);
+  transform.scale.set(r, r, stretch ? length * 1.01 : 1);
+  transform.updateMatrix();
+  mesh.setMatrixAt(instanceIndex, transform.matrix);
+}
+
+function createLinkCylinderGeometry(radius, resolution, openEnded = false) {
+  const geometry = new three.CylinderGeometry(radius, radius, 1, resolution, 1, openEnded);
+  geometry[applyMatrix4Fn](new three.Matrix4().makeTranslation(0, 0.5, 0));
+  geometry[applyMatrix4Fn](new three.Matrix4().makeRotationX(Math.PI / 2));
+  return geometry;
+}
