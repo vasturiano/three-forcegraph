@@ -478,9 +478,7 @@ export default Kapsule({
         const arrowLengthAccessor = accessorFn(state.linkDirectionalArrowLength);
         const nodeValAccessor = accessorFn(state.nodeVal);
 
-        state.arrowDataMapper.entries().forEach(([link, arrowObj]) => {
-          if (!arrowObj) return;
-
+        const getArrowPos = link => {
           const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
@@ -493,14 +491,14 @@ export default Kapsule({
           const getPosAlongLine = link.__curve
             ? t => link.__curve.getPoint(t) // interpolate along bezier curve
             : t => {
-            // straight line: interpolate linearly
-            const iplt = (dim, start, end, t) => start[dim] + (end[dim] - start[dim]) * t || 0;
-            return {
-              x: iplt('x', start, end, t),
-              y: iplt('y', start, end, t),
-              z: iplt('z', start, end, t)
-            }
-          };
+              // straight line: interpolate linearly
+              const iplt = (dim, start, end, t) => start[dim] + (end[dim] - start[dim]) * t || 0;
+              return {
+                x: iplt('x', start, end, t),
+                y: iplt('y', start, end, t),
+                z: iplt('z', start, end, t)
+              }
+            };
 
           const lineLen = link.__curve
             ? link.__curve.getLength()
@@ -511,11 +509,24 @@ export default Kapsule({
           const arrowHead = getPosAlongLine(posAlongLine / lineLen);
           const arrowTail = getPosAlongLine((posAlongLine - arrowLength) / lineLen);
 
-          ['x', 'y', 'z'].forEach(dim => arrowObj.position[dim] = arrowTail[dim]);
+          return [arrowTail, arrowHead];
+        };
 
-          const headVec = new three.Vector3(...['x', 'y', 'z'].map(c => arrowHead[c]));
-          arrowObj.parent.localToWorld(headVec); // lookAt requires world coords
-          arrowObj.lookAt(headVec);
+        state.arrowDataMapper.entries().forEach(([link, arrowObj]) => {
+          if (!arrowObj) return;
+          const [tail, head] = getArrowPos(link);
+          arrowObj.position.set(tail.x, tail.y || 0, tail.z || 0);
+          const target = new three.Vector3(head.x, head.y || 0, head.z || 0);
+          arrowObj.parent.localToWorld(target); // lookAt requires world coords
+          arrowObj.lookAt(target);
+        });
+
+        state.instancedArrowsDataMapper.entries().forEach(([links, mesh]) => {
+          links.forEach((link, instanceIndex) => {
+            const [tail, head] = getArrowPos(link);
+            setInstanceTransform(mesh, instanceIndex, tail, head);
+          });
+          mesh.instanceMatrix.needsUpdate = true;
         });
       }
 
@@ -808,6 +819,13 @@ export default Kapsule({
           delete d.__objSegmentOffset;
           delete d.__objSegmentCount;
         });
+      });
+
+    state.instancedArrowsDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedArrowObj' })
+      .onCreateObj(links => {
+        const mesh = new three.InstancedMesh(undefined, new three.MeshLambertMaterial(), links.length);
+        mesh.__linkThreeObjType = 'arrow'; // Add object type
+        return mesh;
       });
   },
 
@@ -1127,37 +1145,60 @@ export default Kapsule({
       // Arrows digest cycle
       if (state.linkDirectionalArrowLength || changedProps.hasOwnProperty('linkDirectionalArrowLength')) {
         const arrowLengthAccessor = accessorFn(state.linkDirectionalArrowLength);
-        const arrowColorAccessor = accessorFn(state.linkDirectionalArrowColor);
+        const _arrowColorAccessor = accessorFn(state.linkDirectionalArrowColor);
+        const arrowColorAccessor = d => _arrowColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
+
+        const visibleArrowLinks = visibleLinks.filter(arrowLengthAccessor);
+        const batchedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
+        const batchedArrowSet = new Set(batchedArrowLinks);
+        const individualArrowLinks = visibleArrowLinks.filter(link => !batchedArrowSet.has(link));
+
+        const getArrowGeometry = arrowLength => {
+          const coneGeometry = new three.ConeGeometry(arrowLength * 0.25, arrowLength, state.linkDirectionalArrowResolution);
+          // Correct orientation
+          coneGeometry.translate(0, arrowLength / 2, 0);
+          coneGeometry.rotateX(Math.PI / 2);
+          return coneGeometry;
+        }
+
+        const setMaterialColor = (material, color) => {
+          material.color = new three.Color(colorStr2Hex(color));
+          material.opacity = state.linkOpacity * 3 * colorAlpha(color);
+          material.transparent = material.opacity < 1;
+        };
 
         state.arrowDataMapper
           .onCreateObj(() => {
-            const obj = new three.Mesh(undefined, new three.MeshLambertMaterial({ transparent: true }));
+            const obj = new three.Mesh(undefined, new three.MeshLambertMaterial());
             obj.__linkThreeObjType = 'arrow'; // Add object type
-
             return obj;
           })
           .onUpdateObj((obj, link) => {
             const arrowLength = arrowLengthAccessor(link);
-            const numSegments = state.linkDirectionalArrowResolution;
-
             if (!obj.geometry.type.match(/^Cone(Buffer)?Geometry$/)
               || obj.geometry.parameters.height !== arrowLength
-              || obj.geometry.parameters.radialSegments !== numSegments
+              || obj.geometry.parameters.radialSegments !== state.linkDirectionalArrowResolution
             ) {
-              const coneGeometry = new three.ConeGeometry(arrowLength * 0.25, arrowLength, numSegments);
-              // Correct orientation
-              coneGeometry.translate(0, arrowLength / 2, 0);
-              coneGeometry.rotateX(Math.PI / 2);
-
               obj.geometry.dispose();
-              obj.geometry = coneGeometry;
+              obj.geometry = getArrowGeometry(arrowLength);
             }
 
-            const arrowColor = arrowColorAccessor(link) || colorAccessor(link) || '#f0f0f0';
-            obj.material.color = new three.Color(colorStr2Hex(arrowColor));
-            obj.material.opacity = state.linkOpacity * 3 * colorAlpha(arrowColor);
+            setMaterialColor(obj.material, arrowColorAccessor(link));
           })
-          .digest(visibleLinks.filter(arrowLengthAccessor));
+          .digest(individualArrowLinks);
+
+        const instancedArrowsGroups = new Map(
+          indexBy(batchedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
+            .map(({ keys: [color, len], vals: links }) => [links, { color, len: +len }])
+        );
+        state.instancedArrowsDataMapper
+          .onUpdateObj((mesh, links) => {
+            const { color, len } = instancedArrowsGroups.get(links);
+            mesh.geometry?.dispose();
+            mesh.geometry = getArrowGeometry(len);
+            setMaterialColor(mesh.material, color);
+          })
+          .digest([...instancedArrowsGroups.keys()]);
       }
 
       // Photon particles digest cycle
