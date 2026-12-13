@@ -534,6 +534,17 @@ export default Kapsule({
         // update link particle positions
         const particleSpeedAccessor = accessorFn(state.linkDirectionalParticleSpeed);
         const particleOffsetAccessor = accessorFn(state.linkDirectionalParticleOffset);
+        const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
+
+        const getPhotonPos = (link, start, end, t)=> {
+          if (link.__curve) return link.__curve.getPoint(t); // interpolate along bezier curve
+          return { // straight line: interpolate linearly
+            x: start.x + (end.x - start.x) * t || 0,
+            y: start.y + (end.y - start.y) * t || 0,
+            z: start.z + (end.z - start.z) * t || 0
+          };
+        }
+
         state.graphData.links.forEach(link => {
           const photonsObj = state.particlesDataMapper.getObj(link);
           const cyclePhotons = photonsObj && photonsObj.children;
@@ -546,18 +557,6 @@ export default Kapsule({
 
           const particleSpeed = particleSpeedAccessor(link);
           const particleOffset = Math.abs(particleOffsetAccessor(link));
-
-          const getPhotonPos = link.__curve
-            ? t => link.__curve.getPoint(t) // interpolate along bezier curve
-            : t => {
-              // straight line: interpolate linearly
-              const iplt = (dim, start, end, t) => start[dim] + (end[dim] - start[dim]) * t || 0;
-              return {
-                x: iplt('x', start, end, t),
-                y: iplt('y', start, end, t),
-                z: iplt('z', start, end, t)
-              }
-            };
 
           const photons = [...(cyclePhotons || []), ...(singleHopPhotons || []),];
 
@@ -586,13 +585,31 @@ export default Kapsule({
 
             const photonPosRatio = photon.__progressRatio;
 
-            const pos = getPhotonPos(photonPosRatio);
+            const pos = getPhotonPos(link, start, end, photonPosRatio);
 
             // Orient asymmetrical particles to target
             photon.geometry.type !== 'SphereGeometry' && photon.lookAt(pos.x, pos.y, pos.z);
 
             ['x', 'y', 'z'].forEach(dim => photon.position[dim] = pos[dim]);
           });
+        });
+
+        const mat4 = new three.Matrix4();
+        state.instancedParticlesDataMapper.entries().forEach(([particles, mesh]) => {
+          particles.forEach((particle, idx) => {
+            const { link } = particle;
+            const [start, end] = getLinkPos(link);
+            if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return;
+
+            !particle.hasOwnProperty('progressRatio') &&
+              (particle.progressRatio = (particle.idx + Math.abs(particleOffsetAccessor(link))) / particle.count);
+            particle.progressRatio += particleSpeedAccessor(link);
+            particle.progressRatio = ((particle.progressRatio % 1) + 1) % 1;
+
+            const pos = getPhotonPos(link, start, end, particle.progressRatio);
+            mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
+          });
+          mesh.instanceMatrix.needsUpdate = true;
         });
       }
     },
@@ -827,6 +844,17 @@ export default Kapsule({
         mesh.__linkThreeObjType = 'arrow'; // Add object type
         return mesh;
       });
+
+    state.instancedParticlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedParticlesObj' })
+      .onCreateObj(particles => {
+        const mesh = new three.InstancedMesh(
+          new three.SphereGeometry(1, state.linkDirectionalParticleResolution, state.linkDirectionalParticleResolution),
+          undefined,
+          particles.length
+        );
+        mesh.__linkThreeObjType = 'photons';
+        return mesh;
+      });
   },
 
   update(state, changedProps) {
@@ -842,20 +870,6 @@ export default Kapsule({
     if (state.linkAutoColorBy !== null && hasAnyPropChanged(['linkAutoColorBy', 'graphData', 'linkColor'])) {
       // Auto add color to uncolored links
       autoColorObjects(state.graphData.links, accessorFn(state.linkAutoColorBy), state.linkColor);
-    }
-
-    const materialCache = {};
-    const getMaterial = color => {
-      if (!materialCache.hasOwnProperty(color)) {
-        const materialColor = new three.Color(colorStr2Hex(color));
-        const opacity = state.nodeOpacity * colorAlpha(color);
-        materialCache[color] = new three.MeshLambertMaterial({
-          color: materialColor,
-          transparent: opacity < 1,
-          opacity
-        });
-      }
-      return materialCache[color];
     }
 
     // Digest nodes WebGL objects
@@ -880,9 +894,24 @@ export default Kapsule({
       const visibilityAccessor = accessorFn(state.nodeVisibility);
       const optimizeNodeRenderingAccessor = accessorFn(state.optimizeNodeRendering);
 
+      const nodeMaterialCache = {};
+      const getNodeMaterial = color => {
+        if (!nodeMaterialCache.hasOwnProperty(color)) {
+          const materialColor = new three.Color(colorStr2Hex(color));
+          const opacity = state.nodeOpacity * colorAlpha(color);
+          nodeMaterialCache[color] = new three.MeshLambertMaterial({
+            color: materialColor,
+            transparent: opacity < 1,
+            opacity
+          });
+        }
+        return nodeMaterialCache[color];
+      }
+
       const visibleNodes = state.graphData.nodes.filter(visibilityAccessor);
       const instancedNodes = visibleNodes.filter(node => optimizeNodeRenderingAccessor(node) && !customObjectAccessor(node));
-      const individualNodes = visibleNodes.filter(node => !instancedNodes.includes(node));
+      const instancedNodeSet = new Set(instancedNodes);
+      const individualNodes = visibleNodes.filter(node => !instancedNodeSet.has(node));
 
       // Individual nodes
       if (state._flushObjects || hasAnyPropChanged([
@@ -933,7 +962,7 @@ export default Kapsule({
             }
 
             obj.material?.dispose();
-            obj.material = getMaterial(colorAccessor(node));
+            obj.material = getNodeMaterial(colorAccessor(node));
           }
         })
         .digest(individualNodes);
@@ -951,7 +980,7 @@ export default Kapsule({
 
           // Assign material
           mesh.material?.dispose();
-          mesh.material = getMaterial(instancedNodesGroups.get(nodes));
+          mesh.material = getNodeMaterial(instancedNodesGroups.get(nodes));
         })
         .digest([...instancedNodesGroups.keys()]);
     }
@@ -1149,9 +1178,9 @@ export default Kapsule({
         const arrowColorAccessor = d => _arrowColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
 
         const visibleArrowLinks = visibleLinks.filter(arrowLengthAccessor);
-        const batchedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
-        const batchedArrowSet = new Set(batchedArrowLinks);
-        const individualArrowLinks = visibleArrowLinks.filter(link => !batchedArrowSet.has(link));
+        const instancedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
+        const instancedArrowSet = new Set(instancedArrowLinks);
+        const individualArrowLinks = visibleArrowLinks.filter(link => !instancedArrowSet.has(link));
 
         const getArrowGeometry = arrowLength => {
           const coneGeometry = new three.ConeGeometry(arrowLength * 0.25, arrowLength, state.linkDirectionalArrowResolution);
@@ -1188,7 +1217,7 @@ export default Kapsule({
           .digest(individualArrowLinks);
 
         const instancedArrowsGroups = new Map(
-          indexBy(batchedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
+          indexBy(instancedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
             .map(({ keys: [color, len], vals: links }) => [links, { color, len: +len }])
         );
         state.instancedArrowsDataMapper
@@ -1205,12 +1234,31 @@ export default Kapsule({
       if (state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) {
         const particlesAccessor = accessorFn(state.linkDirectionalParticles);
         const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
-        const particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
+        const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 10) / 10 / 2;
+        const _particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
+        const particleColorAccessor = d => _particleColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
         const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
 
-        const particleMaterials = {}; // indexed by link color
-        const particleGeometries = {}; // indexed by particle width
+        const particleMaterialCache = {};
+        const getParticleMaterial = color => {
+          if (!particleMaterialCache.hasOwnProperty(color)) {
+            const materialColor = new three.Color(colorStr2Hex(color));
+            const opacity = state.linkOpacity * 3;
+            particleMaterialCache[color] = new three.MeshLambertMaterial({
+              color: materialColor,
+              transparent: opacity < 1,
+              opacity
+            });
+          }
+          return particleMaterialCache[color];
+        }
 
+        const visibleParticleLinks = visibleLinks.filter(particlesAccessor);
+        const instancedParticleLinks = visibleParticleLinks.filter(link => optimizeLinkRenderingAccessor(link) && !particleObjectAccessor(link));
+        const instancedParticleLinkSet = new Set(instancedParticleLinks);
+        const individualParticleLinks = visibleParticleLinks.filter(link => !instancedParticleLinkSet.has(link));
+
+        const particleGeometriesCache = {}; // indexed by particle radius
         state.particlesDataMapper
           .onCreateObj(() => {
             const obj = new three.Group();
@@ -1229,7 +1277,7 @@ export default Kapsule({
               particleGeometry = customObj.geometry;
               particleMaterial = customObj.material;
             } else {
-              const photonR = Math.ceil(particleWidthAccessor(link) * 10) / 10 / 2;
+              const photonR = particleRadiusAccessor(link);
               const numSegments = state.linkDirectionalParticleResolution;
 
               if (curPhoton
@@ -1237,30 +1285,20 @@ export default Kapsule({
                 && curPhoton.geometry.parameters.widthSegments === numSegments) {
                 particleGeometry = curPhoton.geometry;
               } else {
-                if (!particleGeometries.hasOwnProperty(photonR)) {
-                  particleGeometries[photonR] = new three.SphereGeometry(photonR, numSegments, numSegments);
+                if (!particleGeometriesCache.hasOwnProperty(photonR)) {
+                  particleGeometriesCache[photonR] = new three.SphereGeometry(photonR, numSegments, numSegments);
                 }
-                particleGeometry = particleGeometries[photonR];
+                particleGeometry = particleGeometriesCache[photonR];
               }
 
-              const photonColor = particleColorAccessor(link) || colorAccessor(link) || '#f0f0f0';
-              const materialColor = new three.Color(colorStr2Hex(photonColor));
-              const opacity = state.linkOpacity * 3;
+              const photonColor = particleColorAccessor(link);
+              particleMaterial = getParticleMaterial(photonColor);
 
               if (curPhoton
-                && curPhoton.material.color.equals(materialColor)
-                && curPhoton.material.opacity === opacity
+                && curPhoton.material.color.equals(particleMaterial.color)
+                && curPhoton.material.opacity === particleMaterial.opacity
               ) {
                 particleMaterial = curPhoton.material;
-              } else {
-                if (!particleMaterials.hasOwnProperty(photonColor)) {
-                  particleMaterials[photonColor] = new three.MeshLambertMaterial({
-                    color: materialColor,
-                    transparent: true,
-                    opacity
-                  });
-                }
-                particleMaterial = particleMaterials[photonColor];
               }
             }
 
@@ -1281,7 +1319,26 @@ export default Kapsule({
               })
               .digest([...new Array(numPhotons)].map((_, idx) => ({ idx })));
           })
-          .digest(visibleLinks.filter(particlesAccessor));
+          .digest(individualParticleLinks);
+
+        // instanced particles
+        const instancedParticles = instancedParticleLinks.map(link => {
+          const radius = particleRadiusAccessor(link);
+          const color = particleColorAccessor(link);
+          const count = Math.round(Math.abs(particlesAccessor(link)));
+          return [...new Array(count)].map((_, idx) => ({ link, idx, count, radius, color }));
+        }).flat();
+        const particleGroups = new Map(Object.entries(indexBy(instancedParticles, 'color')).map(e => e.reverse()));
+        const mat4 = new three.Matrix4();
+        state.instancedParticlesDataMapper
+          .onUpdateObj((mesh, particles) => {
+            // Set scaling matrices
+            particles.forEach(({ radius }, idx) => mesh.setMatrixAt(idx, mat4.makeScale(radius, radius, radius)));
+            // Set material
+            mesh.material?.dispose();
+            mesh.material = getParticleMaterial(particleGroups.get(particles));
+          })
+          .digest([...particleGroups.keys()]);
       }
     }
 
@@ -1395,7 +1452,7 @@ export default Kapsule({
 
 //
 
-function setInstanceTransform(state, mesh, instanceIndex, start, end, stretch = false, r = 1) {
+function setInstanceTransform(mesh, instanceIndex, start, end, stretch = false, r = 1) {
   const startPosition = new three.Vector3(start.x, start.y || 0, start.z || 0);
   const endPosition = new three.Vector3(end.x, end.y || 0, end.z || 0);
   const length = startPosition.distanceTo(endPosition);
