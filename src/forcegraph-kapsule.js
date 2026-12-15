@@ -969,6 +969,7 @@ export default Kapsule({
 
       // Instanced mesh nodes
       const instancedNodesGroups = new Map(Object.entries(indexBy(instancedNodes, colorAccessor)).map(e => e.reverse()));
+      preserveMapperAssignment(instancedNodesGroups, state.instancedNodesDataMapper);
       state.instancedNodesDataMapper
         .onUpdateObj((mesh, nodes) => {
           // Set scaling matrices
@@ -1150,6 +1151,7 @@ export default Kapsule({
 
       // bundled segment links
       const bundledSegmentGroups = new Map(Object.entries(indexBy(bundledSegmentLinks, colorAccessor)).map(e => e.reverse()));
+      preserveMapperAssignment(bundledSegmentGroups, state.linkBundledSegmentsDataMapper);
       state.linkBundledSegmentsDataMapper
         .onUpdateObj((segmentsObj, links) => {
           // Assign material
@@ -1160,6 +1162,7 @@ export default Kapsule({
 
       // instanced links
       const instancedLinksGroups = new Map(Object.entries(indexBy(instancedLinks, colorAccessor)).map(e => e.reverse()));
+      preserveMapperAssignment(instancedLinksGroups, state.instancedLinksDataMapper);
       state.instancedLinksDataMapper
         .onUpdateObj((mesh, links) => {
           // Cache line widths
@@ -1220,6 +1223,7 @@ export default Kapsule({
           indexBy(instancedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
             .map(({ keys: [color, len], vals: links }) => [links, { color, len: +len }])
         );
+        preserveMapperAssignment(instancedArrowsGroups, state.instancedArrowsDataMapper);
         state.instancedArrowsDataMapper
           .onUpdateObj((mesh, links) => {
             const { color, len } = instancedArrowsGroups.get(links);
@@ -1329,6 +1333,8 @@ export default Kapsule({
           return [...new Array(count)].map((_, idx) => ({ link, idx, count, radius, color }));
         }).flat();
         const particleGroups = new Map(Object.entries(indexBy(instancedParticles, 'color')).map(e => e.reverse()));
+        preserveMapperAssignment(particleGroups, state.instancedParticlesDataMapper, (a, b) => a.every((da , i) => da.link === b[i].link && da.idx === b[i].idx));
+
         const mat4 = new three.Matrix4();
         state.instancedParticlesDataMapper
           .onUpdateObj((mesh, particles) => {
@@ -1473,4 +1479,18 @@ function createLinkCylinderGeometry(radius, resolution, openEnded = false) {
   geometry[applyMatrix4Fn](new three.Matrix4().makeTranslation(0, 0.5, 0));
   geometry[applyMatrix4Fn](new three.Matrix4().makeRotationX(Math.PI / 2));
   return geometry;
+}
+
+function preserveMapperAssignment(dataMap, mapper, equals = (a, b, bSet) => a.every(d => bSet.has(d))) {
+  [...dataMap.entries()].forEach(([data, val]) => { // preserve previous unchanged sets
+    let dSet;
+    mapper.entries().some(([prevData]) => {
+      !dSet && (dSet = new Set(data));
+      if (data.length === prevData.length && equals(prevData, data, dSet)) {
+        dataMap.delete(data);
+        dataMap.set(prevData, val);
+        return true;
+      }
+    })
+  });
 }
