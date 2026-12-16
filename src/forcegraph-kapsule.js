@@ -741,8 +741,6 @@ export default Kapsule({
 
     state.nodeDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__threeObj' });
     state.linkDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__lineObj' });
-    state.arrowDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__arrowObj' });
-    state.particlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__photonsObj' });
 
     state.instancedNodesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedNodeObj' })
       .onCreateObj(nodes => {
@@ -849,6 +847,12 @@ export default Kapsule({
         });
       });
 
+    state.arrowDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__arrowObj' })
+      .onCreateObj(() => {
+        const obj = new three.Mesh(undefined, new three.MeshLambertMaterial());
+        obj.__linkThreeObjType = 'arrow'; // Add object type
+        return obj;
+      });
     state.instancedArrowsDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedArrowObj' })
       .onCreateObj(links => {
         const mesh = new three.InstancedMesh(undefined, new three.MeshLambertMaterial(), links.length);
@@ -856,6 +860,12 @@ export default Kapsule({
         return mesh;
       });
 
+    state.particlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__photonsObj' })
+      .onCreateObj(() => {
+        const obj = new three.Group();
+        obj.__linkThreeObjType = 'photons'; // Add object type
+        return obj;
+      });
     state.instancedParticlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedParticlesObj' })
       .onCreateObj(particles => {
         const mesh = new three.InstancedMesh(
@@ -1211,11 +1221,6 @@ export default Kapsule({
         };
 
         state.arrowDataMapper
-          .onCreateObj(() => {
-            const obj = new three.Mesh(undefined, new three.MeshLambertMaterial());
-            obj.__linkThreeObjType = 'arrow'; // Add object type
-            return obj;
-          })
           .onUpdateObj((obj, link) => {
             const arrowLength = arrowLengthAccessor(link);
             if (!obj.geometry.type.match(/^Cone(Buffer)?Geometry$/)
@@ -1275,11 +1280,6 @@ export default Kapsule({
 
         const particleGeometriesCache = {}; // indexed by particle radius
         state.particlesDataMapper
-          .onCreateObj(() => {
-            const obj = new three.Group();
-            obj.__linkThreeObjType = 'photons'; // Add object type
-            return obj;
-          })
           .onUpdateObj((obj, link) => {
             const curPhoton = !!obj.children.length && obj.children[0];
             const customObj = particleObjectAccessor(link);
