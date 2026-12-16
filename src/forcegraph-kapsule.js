@@ -534,7 +534,7 @@ export default Kapsule({
         // update link particle positions
         const particleSpeedAccessor = accessorFn(state.linkDirectionalParticleSpeed);
         const particleOffsetAccessor = accessorFn(state.linkDirectionalParticleOffset);
-        const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
+        const mat4 = new three.Matrix4();
 
         const getPhotonPos = (link, start, end, t)=> {
           if (link.__curve) return link.__curve.getPoint(t); // interpolate along bezier curve
@@ -545,71 +545,82 @@ export default Kapsule({
           };
         }
 
-        state.graphData.links.forEach(link => {
-          const photonsObj = state.particlesDataMapper.getObj(link);
-          const cyclePhotons = photonsObj && photonsObj.children;
-          const singleHopPhotons = link.__singleHopPhotonsObj && link.__singleHopPhotonsObj.children;
-
-          if ((!singleHopPhotons || !singleHopPhotons.length) && (!cyclePhotons || !cyclePhotons.length)) return;
+        state.particlesDataMapper.entries().forEach(([link, obj]) => {
+          const photonsObj = obj.children?.[0];
+          if (!photonsObj) return;
 
           const [start, end] = getLinkPos(link);
           if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
 
-          const particleSpeed = particleSpeedAccessor(link);
-          const particleOffset = Math.abs(particleOffsetAccessor(link));
+          const numPhotons = photonsObj.count;
+          if (!photonsObj.hasOwnProperty('__progressRatio')) {
+            photonsObj.__progressRatio = Math.abs(particleOffsetAccessor(link)) / numPhotons;
+          } else {
+            photonsObj.__progressRatio += particleSpeedAccessor(link);
+          }
+          photonsObj.__progressRatio = ((photonsObj.__progressRatio % 1) + 1) % 1;
 
-          const photons = [...(cyclePhotons || []), ...(singleHopPhotons || []),];
-
-          photons.forEach((photon, idx) => {
-            const singleHop = photon.parent.__linkThreeObjType === 'singleHopPhotons';
-
-            if (!photon.hasOwnProperty('__progressRatio')) {
-              photon.__progressRatio = singleHop
-                ? particleSpeed < 0 ? 1 : 0
-                : ((idx + particleOffset) / cyclePhotons.length);
-            }
-
-            photon.__progressRatio += particleSpeed;
-
-            if (photon.__progressRatio >= 1 || photon.__progressRatio < 0) {
-              if (!singleHop) {
-                photon.__progressRatio = photon.__progressRatio % 1;
-                (photon.__progressRatio < 0) && photon.__progressRatio++;
-              } else {
-                // remove particle
-                photon.parent.remove(photon);
-                emptyObject(photon);
-                return;
-              }
-            }
-
-            const photonPosRatio = photon.__progressRatio;
-
+          const upVec = new three.Vector3(0, 1, 0);
+          [...new Array(numPhotons)].forEach((_, idx) => {
+            const photonPosRatio = (photonsObj.__progressRatio + idx / numPhotons) % 1;
             const pos = getPhotonPos(link, start, end, photonPosRatio);
-
-            // Orient asymmetrical particles to target
-            photon.geometry.type !== 'SphereGeometry' && photon.lookAt(pos.x, pos.y, pos.z);
-
-            ['x', 'y', 'z'].forEach(dim => photon.position[dim] = pos[dim]);
+            const instanceMatrix = photonsObj.getMatrixAt(idx, mat4);
+            if (photonsObj.geometry.type !== 'SphereGeometry') // Orient asymmetrical particles to target
+              instanceMatrix.lookAt(pos, new three.Vector3().setFromMatrixPosition(instanceMatrix), upVec);
+            photonsObj.setMatrixAt(idx, instanceMatrix.setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
+          photonsObj.instanceMatrix.needsUpdate = true;
         });
 
-        const mat4 = new three.Matrix4();
         state.instancedParticlesDataMapper.entries().forEach(([particles, mesh]) => {
           particles.forEach((particle, idx) => {
             const { link } = particle;
             const [start, end] = getLinkPos(link);
             if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return;
 
-            !particle.hasOwnProperty('progressRatio') &&
-              (particle.progressRatio = (particle.idx + Math.abs(particleOffsetAccessor(link))) / particle.count);
-            particle.progressRatio += particleSpeedAccessor(link);
+            if(!particle.hasOwnProperty('progressRatio')) {
+              particle.progressRatio = (particle.idx + Math.abs(particleOffsetAccessor(link))) / particle.count;
+            } else {
+              particle.progressRatio += particleSpeedAccessor(link);
+            }
             particle.progressRatio = ((particle.progressRatio % 1) + 1) % 1;
 
             const pos = getPhotonPos(link, start, end, particle.progressRatio);
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
           mesh.instanceMatrix.needsUpdate = true;
+        });
+
+        // Emitted particles
+        state.graphData.links.forEach(link => {
+          const singleHopPhotons = link.__singleHopPhotonsObj?.children;
+          if (!singleHopPhotons || !singleHopPhotons.length) return;
+
+          const [start, end] = getLinkPos(link);
+          if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
+
+          const particleSpeed = particleSpeedAccessor(link);
+          (singleHopPhotons || []).forEach(photon => {
+            if(!photon.hasOwnProperty('__progressRatio')) {
+              photon.__progressRatio = particleSpeed < 0 ? 1 : 0
+            } else {
+              photon.__progressRatio += particleSpeed;
+            }
+
+            if (photon.__progressRatio >= 1 || photon.__progressRatio < 0) {
+              // remove particle
+              photon.parent.remove(photon);
+              emptyObject(photon);
+              return;
+            }
+
+            const pos = getPhotonPos(link, start, end, photon.__progressRatio);
+
+            // Orient asymmetrical particles to target
+            photon.geometry.type !== 'SphereGeometry' && photon.lookAt(pos.x, pos.y, pos.z);
+
+            ['x', 'y', 'z'].forEach(dim => photon.position[dim] = pos[dim]);
+          });
         });
       }
     },
@@ -1267,9 +1278,6 @@ export default Kapsule({
           .onCreateObj(() => {
             const obj = new three.Group();
             obj.__linkThreeObjType = 'photons'; // Add object type
-
-            obj.__photonDataMapper = new ThreeDigest(obj);
-
             return obj;
           })
           .onUpdateObj((obj, link) => {
@@ -1312,16 +1320,14 @@ export default Kapsule({
               curPhoton.material !== particleMaterial && curPhoton.material.dispose();
             }
 
-            // digest cycle for each photon
             const numPhotons = Math.round(Math.abs(particlesAccessor(link)));
-            obj.__photonDataMapper
-              .id(d => d.idx)
-              .onCreateObj(() => new three.Mesh(particleGeometry, particleMaterial))
-              .onUpdateObj(obj => {
-                obj.geometry = particleGeometry;
-                obj.material = particleMaterial;
-              })
-              .digest([...new Array(numPhotons)].map((_, idx) => ({ idx })));
+            if (curPhoton?.count !== numPhotons) {
+              curPhoton && emptyObject(obj);
+              numPhotons && obj.add(new three.InstancedMesh(particleGeometry, particleMaterial, numPhotons));
+            } else {
+              curPhoton.geometry = particleGeometry;
+              curPhoton.material = particleMaterial;
+            }
           })
           .digest(individualParticleLinks);
 
