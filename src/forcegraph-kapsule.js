@@ -677,7 +677,7 @@ export default Kapsule({
         if (isManaged) {
           const data = obj.__data;
           if (Array.isArray(data)) {
-            let idx = (obj.isLineSegments || obj.type === 'LineSegments') ? intersection.index : intersection.instanceId;
+            let idx = (obj.isLineSegments || obj.type === 'LineSegments') ? Math.floor(intersection.index / 2) : intersection.instanceId;
             (obj.hasOwnProperty('__dataIdxMap')) && (idx = obj.__dataIdxMap[idx]);
 
             return Number.isInteger(idx) && idx >= 0 && idx < data.length
