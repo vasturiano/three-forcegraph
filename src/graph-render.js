@@ -164,7 +164,7 @@ export default Kapsule({
           if (!lineObj) return;
 
           const [start, end] = getLinkPos(link);
-          if (!start || !end || !start.hasOwnProperty('x') || !end.hasOwnProperty('x')) return; // skip invalid link
+          if (start?.x === undefined || end?.x === undefined) return; // skip invalid link
 
           calcLinkCurve(link); // calculate link curve for all links, including custom replaced, so it can be used in directional functionality
 

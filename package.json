@@ -54,7 +54,7 @@
     "data-bind-mapper": "1",
     "index-array-by": "1",
     "kapsule": "^1.16",
-    "ngraph.forcelayout": "3",
+    "ngraph.forcelayout": "3 - 4",
     "ngraph.graph": "20",
     "tinycolor2": "1"
   },
@@ -62,7 +62,7 @@
     "three": ">=0.118.3"
   },
   "devDependencies": {
-    "@babel/core": "^8.1.8",
+    "@babel/core": "^8.1.9",
     "@babel/preset-env": "^8.1.5",
     "@rollup/plugin-babel": "^7.2.1",
     "@rollup/plugin-commonjs": "^29.1.2",
@@ -71,9 +71,9 @@
     "@types/three": ">=0.118.3",
     "@typescript/typescript6": "^6.0.2",
     "rimraf": "^6.1.5",
-    "rollup": "^4.71.1",
+    "rollup": "^5.0.4",
     "rollup-plugin-dts": "^6.5.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=12"
