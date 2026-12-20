@@ -150,6 +150,7 @@ export default Kapsule({
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
           mesh.instanceMatrix.needsUpdate = true;
+          mesh.computeBoundingSphere();
         });
       }
 
@@ -299,6 +300,7 @@ export default Kapsule({
             offset += numSegments;
           });
           mesh.instanceMatrix.needsUpdate = true;
+          mesh.computeBoundingSphere();
         });
 
         //
