@@ -279,6 +279,7 @@ export default Kapsule({
             offset += numSegments;
           });
           positions.needsUpdate = true;
+          segmentsObj.geometry.computeBoundingSphere();
         });
 
         state.instancedLinksDataMapper.entries().forEach(([linksGroup, mesh]) => {
