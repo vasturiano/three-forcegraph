@@ -585,10 +585,11 @@ export default Kapsule({
       const bboxes = (function getBboxes(obj) {
         const bboxes = [];
 
-        if (obj.geometry) {
-          obj.geometry.computeBoundingBox();
+        const bboxItem = obj.computeBoundingBox ? obj : obj.geometry; // instancedmeshes bbox are computed at mesh level
+        if (bboxItem?.computeBoundingBox) {
+          bboxItem.computeBoundingBox();
           const box = new three.Box3();
-          box.copy(obj.geometry.boundingBox).applyMatrix4(obj.matrixWorld);
+          box.copy(bboxItem.boundingBox).applyMatrix4(obj.matrixWorld);
           bboxes.push(box);
         }
         return bboxes.concat(...(obj.children || [])
