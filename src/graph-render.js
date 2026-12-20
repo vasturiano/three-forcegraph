@@ -151,6 +151,7 @@ export default Kapsule({
           });
           mesh.instanceMatrix.needsUpdate = true;
           mesh.computeBoundingSphere();
+          mesh.computeBoundingBox();
         });
       }
 
@@ -588,7 +589,7 @@ export default Kapsule({
 
         const bboxItem = obj.computeBoundingBox ? obj : obj.geometry; // instancedmeshes bbox are computed at mesh level
         if (bboxItem?.computeBoundingBox) {
-          bboxItem.computeBoundingBox();
+          !bboxItem.boundingBox && bboxItem.computeBoundingBox();
           const box = new three.Box3();
           box.copy(bboxItem.boundingBox).applyMatrix4(obj.matrixWorld);
           bboxes.push(box);
