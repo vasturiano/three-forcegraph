@@ -75,10 +75,11 @@ export default Kapsule({
       onChange(graphData, state) {
         state.engine.stop();  // Pause simulation immediately
 
-        state.graphData.links.forEach(link => {
-          link.source = link[state.linkSource];
-          link.target = link[state.linkTarget];
-        });
+        if (state.linkSource !== 'source' || state.linkTarget !== 'target')
+          state.graphData.links.forEach(link => {
+            link.source = link[state.linkSource];
+            link.target = link[state.linkTarget];
+          });
         state.graphRender.graphData(state.graphData);
       }
     },
@@ -168,8 +169,8 @@ export default Kapsule({
 
     (typeof state.onUpdate === 'function') && state.onUpdate();
 
-    if (hasAnyPropChanged(['linkSource', 'linkTarget'])) {
-      // parse links
+    if (hasAnyPropChanged(['linkSource', 'linkTarget']) && (state.linkSource !== 'source' || state.linkTarget !== 'target')) {
+        // parse links
       state.graphData.links.forEach(link => {
         link.source = link[state.linkSource];
         link.target = link[state.linkTarget];
