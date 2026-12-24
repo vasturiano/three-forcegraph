@@ -140,6 +140,7 @@ export default Kapsule({
             obj.position.y = pos.y || 0;
             obj.position.z = pos.z || 0;
           }
+          obj.visible = true;
         });
 
         // Update meshed nodes position
@@ -152,6 +153,7 @@ export default Kapsule({
           mesh.instanceMatrix.needsUpdate = true;
           mesh.computeBoundingSphere();
           mesh.computeBoundingBox();
+          mesh.visible = true;
         });
       }
 
@@ -254,6 +256,7 @@ export default Kapsule({
               line.geometry = geometry;
             }
           }
+          lineObj.visible = true;
         });
 
         state.linkBundledSegmentsDataMapper.entries().forEach(([linksGroup, segmentsObj]) => {
@@ -281,6 +284,7 @@ export default Kapsule({
           });
           positions.needsUpdate = true;
           segmentsObj.geometry.computeBoundingSphere();
+          segmentsObj.visible = true;
         });
 
         state.instancedLinksDataMapper.entries().forEach(([linksGroup, mesh]) => {
@@ -303,6 +307,7 @@ export default Kapsule({
           });
           mesh.instanceMatrix.needsUpdate = true;
           mesh.computeBoundingSphere();
+          mesh.visible = true;
         });
 
         //
@@ -406,6 +411,7 @@ export default Kapsule({
           const target = new three.Vector3(head.x, head.y || 0, head.z || 0);
           arrowObj.parent.localToWorld(target); // lookAt requires world coords
           arrowObj.lookAt(target);
+          arrowObj.visible = true;
         });
 
         state.instancedArrowsDataMapper.entries().forEach(([links, mesh]) => {
@@ -416,6 +422,7 @@ export default Kapsule({
             setInstanceTransform(mesh, instanceIndex, tail, head);
           });
           mesh.instanceMatrix.needsUpdate = true;
+          mesh.visible = true;
         });
       }
 
@@ -459,6 +466,7 @@ export default Kapsule({
             photonsObj.setMatrixAt(idx, instanceMatrix.setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
           photonsObj.instanceMatrix.needsUpdate = true;
+          obj.visible = true;
         });
 
         state.instancedParticlesDataMapper.entries().forEach(([particles, mesh]) => {
@@ -478,6 +486,7 @@ export default Kapsule({
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
           });
           mesh.instanceMatrix.needsUpdate = true;
+          mesh.visible = true;
         });
 
         // Emitted particles
@@ -636,6 +645,7 @@ export default Kapsule({
           d.__objInstanceId = idx;
         });
 
+        mesh.visible = false;
         mesh.__graphObjType = 'node'; // Add object type
 
         return mesh;
@@ -675,6 +685,7 @@ export default Kapsule({
         // Link segments object to each datum
         links.forEach(d => d.__bundledObj = segmentsObj);
 
+        segmentsObj.visible = false;
         segmentsObj.__graphObjType = 'link'; // Add object type
 
         return segmentsObj;
@@ -714,6 +725,7 @@ export default Kapsule({
         // Link segments object to each datum
         links.forEach(d => d.__bundledObj = mesh);
 
+        mesh.visible = false;
         mesh.__graphObjType = 'link'; // Add object type
 
         return mesh;
@@ -730,12 +742,14 @@ export default Kapsule({
     state.arrowDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__arrowObj' })
       .onCreateObj(() => {
         const obj = new three.Mesh(undefined, new three.MeshLambertMaterial());
+        obj.visible = false;
         obj.__linkThreeObjType = 'arrow'; // Add object type
         return obj;
       });
     state.instancedArrowsDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__instancedArrowObj' })
       .onCreateObj(links => {
         const mesh = new three.InstancedMesh(undefined, new three.MeshLambertMaterial(), links.length);
+        mesh.visible = false;
         mesh.__linkThreeObjType = 'arrow'; // Add object type
         return mesh;
       });
@@ -743,6 +757,7 @@ export default Kapsule({
     state.particlesDataMapper = new ThreeDigest(threeObj, { objBindAttr: '__photonsObj' })
       .onCreateObj(() => {
         const obj = new three.Group();
+        obj.visible = false;
         obj.__linkThreeObjType = 'photons'; // Add object type
         return obj;
       });
@@ -753,6 +768,7 @@ export default Kapsule({
           undefined,
           particles.length
         );
+        mesh.visible = false;
         mesh.__linkThreeObjType = 'photons';
         return mesh;
       });
@@ -840,6 +856,7 @@ export default Kapsule({
             }
           }
 
+          obj.visible = false;
           obj.__graphObjType = 'node'; // Add object type
 
           return obj;
@@ -1011,6 +1028,7 @@ export default Kapsule({
 
           obj.renderOrder = 10; // Prevent visual glitches of dark lines on top of nodes by rendering them last
 
+          obj.visible = false;
           obj.__graphObjType = 'link'; // Add object type
 
           return obj;
