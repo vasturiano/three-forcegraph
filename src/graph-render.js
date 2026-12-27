@@ -114,10 +114,8 @@ export default Kapsule({
       const getNodePos = state.getNodePosition;
       const getLinkPos = state.getLinkPosition;
 
-      if(positionsChanged) {
-        updateNodes();
-        updateLinks();
-      }
+      updateNodes();
+      updateLinks();
       updateArrows();
       updatePhotons();
 
@@ -129,7 +127,7 @@ export default Kapsule({
         const nodeThreeObjectExtendAccessor = accessorFn(state.nodeThreeObjectExtend);
 
         // Update individual nodes position
-        state.nodeDataMapper.entries().forEach(([node, obj]) => {
+        state.nodeDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([node, obj]) => {
           if (!obj) return;
           const pos = getNodePos(node);
           const extendedObj = nodeThreeObjectExtendAccessor(node);
@@ -145,7 +143,7 @@ export default Kapsule({
 
         // Update meshed nodes position
         const mat4 = new three.Matrix4();
-        state.instancedNodesDataMapper.entries().forEach(([nodesGroup, mesh]) => {
+        state.instancedNodesDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([nodesGroup, mesh]) => {
           nodesGroup.forEach((node, idx) => {
             const pos = getNodePos(node);
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
@@ -164,7 +162,7 @@ export default Kapsule({
         const linkCurveRotationAccessor = accessorFn(state.linkCurveRotation);
         const linkThreeObjectExtendAccessor = accessorFn(state.linkThreeObjectExtend);
 
-        state.linkDataMapper.entries().forEach(([link, lineObj]) => {
+        state.linkDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([link, lineObj]) => {
           if (!lineObj) return;
 
           const [start, end] = getLinkPos(link);
@@ -259,7 +257,7 @@ export default Kapsule({
           lineObj.visible = true;
         });
 
-        state.linkBundledSegmentsDataMapper.entries().forEach(([linksGroup, segmentsObj]) => {
+        state.linkBundledSegmentsDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([linksGroup, segmentsObj]) => {
           const positions = segmentsObj.geometry.getAttribute('position');
           let offset = 0;
           linksGroup.forEach(link => {
@@ -287,7 +285,7 @@ export default Kapsule({
           segmentsObj.visible = true;
         });
 
-        state.instancedLinksDataMapper.entries().forEach(([linksGroup, mesh]) => {
+        state.instancedLinksDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([linksGroup, mesh]) => {
           let offset = 0;
           linksGroup.forEach((link, idx) => {
             const [start, end] = getLinkPos(link);
@@ -402,7 +400,7 @@ export default Kapsule({
           return [arrowTail, arrowHead];
         };
 
-        state.arrowDataMapper.entries().forEach(([link, arrowObj]) => {
+        state.arrowDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([link, arrowObj]) => {
           if (!arrowObj) return;
           const pos = getArrowPos(link);
           if (!pos) return;
@@ -414,7 +412,7 @@ export default Kapsule({
           arrowObj.visible = true;
         });
 
-        state.instancedArrowsDataMapper.entries().forEach(([links, mesh]) => {
+        state.instancedArrowsDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([links, mesh]) => {
           links.forEach((link, instanceIndex) => {
             const pos = getArrowPos(link);
             if (!pos) return;
