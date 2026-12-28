@@ -216,7 +216,7 @@ export default Kapsule({
 
             if (!curve) { // straight tube
               if (!line.geometry.type.match(/^Cylinder(Buffer)?Geometry$/)) {
-                const linkWidth = Math.ceil(linkWidthAccessor(link) * 10) / 10;
+                const linkWidth = Math.ceil(linkWidthAccessor(link) * 100) / 100;
                 const r = linkWidth / 2;
 
                 const geometry = createLinkCylinderGeometry(r, state.linkResolution);
@@ -245,7 +245,7 @@ export default Kapsule({
                 line.scale.set(1, 1, 1);
               }
 
-              const linkWidth = Math.ceil(linkWidthAccessor(link) * 10) / 10;
+              const linkWidth = Math.ceil(linkWidthAccessor(link) * 100) / 100;
               const r = linkWidth / 2;
 
               const geometry = new three.TubeGeometry(curve, curveResolution, r, state.linkResolution, false);
@@ -538,7 +538,7 @@ export default Kapsule({
 
         if (!particleObj) {
           const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
-          const photonR = Math.ceil(particleWidthAccessor(link) * 10) / 10 / 2;
+          const photonR = Math.ceil(particleWidthAccessor(link) * 100) / 100 / 2;
           const numSegments = state.linkDirectionalParticleResolution;
           const particleGeometry = new three.SphereGeometry(photonR, numSegments, numSegments);
 
@@ -928,7 +928,7 @@ export default Kapsule({
       const _colorAccessor = accessorFn(state.linkColor);
       const colorAccessor = d => _colorAccessor(d) || '#f0f0f0';
       const widthAccessor = accessorFn(state.linkWidth);
-      const cylinderRadiusAccessor = d => Math.ceil(+widthAccessor(d) / 2 * 10) / 10;
+      const cylinderRadiusAccessor = d => Math.ceil(+widthAccessor(d) / 2 * 100) / 100;
       const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
       const lineMaterialCache = {};
@@ -1081,6 +1081,7 @@ export default Kapsule({
         .onUpdateObj((mesh, links) => {
           // Cache line widths
           mesh.__radii = links.map(cylinderRadiusAccessor);
+          mesh.visible = false; // force recalculation of transforms
 
           // Assign material
           mesh.material?.dispose();
@@ -1147,7 +1148,7 @@ export default Kapsule({
       if (state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) {
         const particlesAccessor = accessorFn(state.linkDirectionalParticles);
         const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
-        const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 10) / 10 / 2;
+        const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 100) / 100 / 2;
         const _particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
         const particleColorAccessor = d => _particleColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
         const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
