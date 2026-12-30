@@ -1135,10 +1135,7 @@ export default Kapsule({
       const arrowColorAccessor = d => _arrowColorAccessor(d) || _linkColorAccessor(d) || '#f0f0f0';
       const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
-      const linkVisibilityAccessor = accessorFn(state.linkVisibility);
-      const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
-
-      const visibleArrowLinks = visibleLinks.filter(arrowLengthAccessor);
+      const visibleArrowLinks = state.graphData.links.filter(arrowLengthAccessor).filter(accessorFn(state.linkVisibility));
       const instancedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
       const instancedArrowSet = new Set(instancedArrowLinks);
       const individualArrowLinks = visibleArrowLinks.filter(link => !instancedArrowSet.has(link));
@@ -1214,9 +1211,6 @@ export default Kapsule({
       const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
       const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
-      const linkVisibilityAccessor = accessorFn(state.linkVisibility);
-      const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
-
       const particleMaterialCache = {};
       const getParticleMaterial = color => {
         if (!particleMaterialCache.hasOwnProperty(color)) {
@@ -1231,7 +1225,7 @@ export default Kapsule({
         return particleMaterialCache[color];
       }
 
-      const visibleParticleLinks = visibleLinks.filter(particlesAccessor);
+      const visibleParticleLinks = state.graphData.links.filter(particlesAccessor).filter(accessorFn(state.linkVisibility));
       const instancedParticleLinks = visibleParticleLinks.filter(link => optimizeLinkRenderingAccessor(link) && !particleObjectAccessor(link));
       const instancedParticleLinkSet = new Set(instancedParticleLinks);
       const individualParticleLinks = visibleParticleLinks.filter(link => !instancedParticleLinkSet.has(link));
