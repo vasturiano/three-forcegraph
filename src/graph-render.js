@@ -8,6 +8,7 @@ import {
   BufferAttribute,
   Matrix4,
   Vector3,
+  Quaternion,
   SphereGeometry,
   CylinderGeometry,
   TubeGeometry,
@@ -32,6 +33,7 @@ const three = window.THREE
     BufferAttribute,
     Matrix4,
     Vector3,
+    Quaternion,
     SphereGeometry,
     CylinderGeometry,
     TubeGeometry,
@@ -123,11 +125,13 @@ export default Kapsule({
 
       //
 
+      function filterFn([_, obj]) { return positionsChanged || !obj?.visible; }
+
       function updateNodes() {
         const nodeThreeObjectExtendAccessor = accessorFn(state.nodeThreeObjectExtend);
 
         // Update individual nodes position
-        state.nodeDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([node, obj]) => {
+        state.nodeDataMapper.entries().filter(filterFn).forEach(([node, obj]) => {
           if (!obj) return;
           const pos = getNodePos(node);
           const extendedObj = nodeThreeObjectExtendAccessor(node);
@@ -143,7 +147,7 @@ export default Kapsule({
 
         // Update meshed nodes position
         const mat4 = new three.Matrix4();
-        state.instancedNodesDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([nodesGroup, mesh]) => {
+        state.instancedNodesDataMapper.entries().filter(filterFn).forEach(([nodesGroup, mesh]) => {
           nodesGroup.forEach((node, idx) => {
             const pos = getNodePos(node);
             mesh.setMatrixAt(idx, mesh.getMatrixAt(idx, mat4).setPosition(pos.x || 0, pos.y || 0, pos.z || 0));
@@ -162,7 +166,7 @@ export default Kapsule({
         const linkCurveRotationAccessor = accessorFn(state.linkCurveRotation);
         const linkThreeObjectExtendAccessor = accessorFn(state.linkThreeObjectExtend);
 
-        state.linkDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([link, lineObj]) => {
+        state.linkDataMapper.entries().filter(filterFn).forEach(([link, lineObj]) => {
           if (!lineObj) return;
 
           const [start, end] = getLinkPos(link);
@@ -257,7 +261,7 @@ export default Kapsule({
           lineObj.visible = true;
         });
 
-        state.linkBundledSegmentsDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([linksGroup, segmentsObj]) => {
+        state.linkBundledSegmentsDataMapper.entries().filter(filterFn).forEach(([linksGroup, segmentsObj]) => {
           const positions = segmentsObj.geometry.getAttribute('position');
           let offset = 0;
           linksGroup.forEach(link => {
@@ -285,7 +289,7 @@ export default Kapsule({
           segmentsObj.visible = true;
         });
 
-        state.instancedLinksDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([linksGroup, mesh]) => {
+        state.instancedLinksDataMapper.entries().filter(filterFn).forEach(([linksGroup, mesh]) => {
           let offset = 0;
           linksGroup.forEach((link, idx) => {
             const [start, end] = getLinkPos(link);
@@ -400,7 +404,7 @@ export default Kapsule({
           return [arrowTail, arrowHead];
         };
 
-        state.arrowDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([link, arrowObj]) => {
+        state.arrowDataMapper.entries().filter(filterFn).forEach(([link, arrowObj]) => {
           if (!arrowObj) return;
           const pos = getArrowPos(link);
           if (!pos) return;
@@ -412,7 +416,7 @@ export default Kapsule({
           arrowObj.visible = true;
         });
 
-        state.instancedArrowsDataMapper.entries().filter(([_, obj]) => positionsChanged || !obj?.visible).forEach(([links, mesh]) => {
+        state.instancedArrowsDataMapper.entries().filter(filterFn).forEach(([links, mesh]) => {
           links.forEach((link, instanceIndex) => {
             const pos = getArrowPos(link);
             if (!pos) return;
@@ -791,6 +795,7 @@ export default Kapsule({
       'nodeThreeObjectExtend',
       'nodeVal',
       'nodeColor',
+      'nodeAutoColorBy',
       'nodeVisibility',
       'nodeRelSize',
       'nodeResolution',
@@ -883,14 +888,21 @@ export default Kapsule({
       // Instanced mesh nodes
       const instancedNodesGroups = new Map(Object.entries(indexBy(instancedNodes, colorAccessor)).map(e => e.reverse()));
       preserveMapperAssignment(instancedNodesGroups, state.instancedNodesDataMapper);
+
+      if (state._flushObjects || hasAnyPropChanged(['nodeResolution'])) state.instancedNodesDataMapper.clear();
+      const hasNodeRadiusChanged = hasAnyPropChanged(['nodeVal', 'nodeRelSize']);
+
       state.instancedNodesDataMapper
         .onUpdateObj((mesh, nodes) => {
-          // Set scaling matrices
-          const mat4 = new three.Matrix4();
-          nodes.forEach((d, idx) => {
-            const r = radiusAccessor(d);
-            mesh.setMatrixAt(idx, mat4.makeScale(r, r, r));
-          });
+          if (!mesh.visible || hasNodeRadiusChanged) {
+            // Set scaling matrices
+            const mat4 = new three.Matrix4();
+            nodes.forEach((node, idx) => {
+              const r = radiusAccessor(node);
+              mesh.setMatrixAt(idx, setMatrixScale(mesh.getMatrixAt(idx, mat4), r, r, r));
+            });
+            mesh.instanceMatrix.needsUpdate = true;
+          }
 
           // Assign material
           mesh.material?.dispose();
@@ -906,19 +918,12 @@ export default Kapsule({
       'linkThreeObjectExtend',
       'linkMaterial',
       'linkColor',
+      'linkAutoColorBy',
       'linkWidth',
       'linkVisibility',
       'linkResolution',
       'linkCurvature',
       'linkOpacity',
-      'linkDirectionalArrowLength',
-      'linkDirectionalArrowColor',
-      'linkDirectionalArrowResolution',
-      'linkDirectionalParticles',
-      'linkDirectionalParticleWidth',
-      'linkDirectionalParticleColor',
-      'linkDirectionalParticleResolution',
-      'linkDirectionalParticleThreeObject',
       'optimizeLinkRendering'
     ])) {
       const customObjectAccessor = accessorFn(state.linkThreeObject);
@@ -967,7 +972,8 @@ export default Kapsule({
         // recreate objects if any of these props have changed
         'linkThreeObject',
         'linkThreeObjectExtend',
-        'linkWidth'
+        'linkWidth',
+        'linkCurvature'
       ])) state.linkDataMapper.clear();
 
       const cylinderGeometriesCache = {}; // indexed by link radius
@@ -1066,6 +1072,9 @@ export default Kapsule({
       // bundled segment links
       const bundledSegmentGroups = new Map(Object.entries(indexBy(bundledSegmentLinks, colorAccessor)).map(e => e.reverse()));
       preserveMapperAssignment(bundledSegmentGroups, state.linkBundledSegmentsDataMapper);
+
+      if (state._flushObjects || hasAnyPropChanged(['linkCurvature'])) state.linkBundledSegmentsDataMapper.clear();
+
       state.linkBundledSegmentsDataMapper
         .onUpdateObj((segmentsObj, links) => {
           // Assign material
@@ -1077,81 +1086,135 @@ export default Kapsule({
       // instanced links
       const instancedLinksGroups = new Map(Object.entries(indexBy(instancedLinks, colorAccessor)).map(e => e.reverse()));
       preserveMapperAssignment(instancedLinksGroups, state.instancedLinksDataMapper);
+
+      if (state._flushObjects || hasAnyPropChanged(['linkCurvature', 'linkResolution'])) state.instancedLinksDataMapper.clear();
+      const hasLinkWidthChanged = hasAnyPropChanged(['linkWidth']);
+
       state.instancedLinksDataMapper
         .onUpdateObj((mesh, links) => {
           // Cache line widths
-          mesh.__radii = links.map(cylinderRadiusAccessor);
-          mesh.visible = false; // force recalculation of transforms
+          if (!mesh.__radii || hasLinkWidthChanged) mesh.__radii = links.map(cylinderRadiusAccessor);
+
+          if (hasLinkWidthChanged) {
+            // Update widths in matrix
+            const mat4 = new three.Matrix4();
+            let offset = 0;
+            links.forEach((link, i) => {
+              const r = mesh.__radii[i];
+              const numSegments = link.__curve ? CURVE_NUM_SEGMENTS : 1;
+              for (let idx = offset; idx < offset + numSegments; idx++) {
+                mesh.setMatrixAt(idx, setMatrixScale(mesh.getMatrixAt(idx, mat4), r, r));
+              }
+              offset += numSegments;
+            });
+            mesh.instanceMatrix.needsUpdate = true;
+          }
 
           // Assign material
           mesh.material?.dispose();
           mesh.material = getLinkMaterial(instancedLinksGroups.get(links), false);
         })
         .digest([...instancedLinksGroups.keys()]);
+    }
 
-      // Arrows digest cycle
-      if (state.linkDirectionalArrowLength || changedProps.hasOwnProperty('linkDirectionalArrowLength')) {
-        const arrowLengthAccessor = accessorFn(state.linkDirectionalArrowLength);
-        const _arrowColorAccessor = accessorFn(state.linkDirectionalArrowColor);
-        const arrowColorAccessor = d => _arrowColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
+    // Arrows digest cycle
+    if ((state.linkDirectionalArrowLength || changedProps.hasOwnProperty('linkDirectionalArrowLength')) && hasAnyPropChanged([
+      'graphData',
+      'linkColor',
+      'linkVisibility',
+      'linkCurvature',
+      'linkOpacity',
+      'linkDirectionalArrowLength',
+      'linkDirectionalArrowColor',
+      'linkDirectionalArrowResolution',
+      'optimizeLinkRendering'
+    ])) {
+      const arrowLengthAccessor = accessorFn(state.linkDirectionalArrowLength);
+      const _arrowColorAccessor = accessorFn(state.linkDirectionalArrowColor);
+      const _linkColorAccessor = accessorFn(state.linkColor);
+      const arrowColorAccessor = d => _arrowColorAccessor(d) || _linkColorAccessor(d) || '#f0f0f0';
+      const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
-        const visibleArrowLinks = visibleLinks.filter(arrowLengthAccessor);
-        const instancedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
-        const instancedArrowSet = new Set(instancedArrowLinks);
-        const individualArrowLinks = visibleArrowLinks.filter(link => !instancedArrowSet.has(link));
+      const linkVisibilityAccessor = accessorFn(state.linkVisibility);
+      const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
 
-        const getArrowGeometry = arrowLength => {
-          const coneGeometry = new three.ConeGeometry(arrowLength * 0.25, arrowLength, state.linkDirectionalArrowResolution);
-          // Correct orientation
-          coneGeometry.translate(0, arrowLength / 2, 0);
-          coneGeometry.rotateX(Math.PI / 2);
-          return coneGeometry;
-        }
+      const visibleArrowLinks = visibleLinks.filter(arrowLengthAccessor);
+      const instancedArrowLinks = visibleArrowLinks.filter(link => optimizeLinkRenderingAccessor(link));
+      const instancedArrowSet = new Set(instancedArrowLinks);
+      const individualArrowLinks = visibleArrowLinks.filter(link => !instancedArrowSet.has(link));
 
-        const setMaterialColor = (material, color) => {
-          material.color = new three.Color(colorStr2Hex(color));
-          material.opacity = state.linkOpacity * 3 * colorAlpha(color);
-          material.transparent = material.opacity < 1;
-        };
-
-        state.arrowDataMapper
-          .onUpdateObj((obj, link) => {
-            const arrowLength = arrowLengthAccessor(link);
-            if (!obj.geometry.type.match(/^Cone(Buffer)?Geometry$/)
-              || obj.geometry.parameters.height !== arrowLength
-              || obj.geometry.parameters.radialSegments !== state.linkDirectionalArrowResolution
-            ) {
-              obj.geometry.dispose();
-              obj.geometry = getArrowGeometry(arrowLength);
-            }
-
-            setMaterialColor(obj.material, arrowColorAccessor(link));
-          })
-          .digest(individualArrowLinks);
-
-        const instancedArrowsGroups = new Map(
-          indexBy(instancedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
-            .map(({ keys: [color, len], vals: links }) => [links, { color, len: +len }])
-        );
-        preserveMapperAssignment(instancedArrowsGroups, state.instancedArrowsDataMapper);
-        state.instancedArrowsDataMapper
-          .onUpdateObj((mesh, links) => {
-            const { color, len } = instancedArrowsGroups.get(links);
-            mesh.geometry?.dispose();
-            mesh.geometry = getArrowGeometry(len);
-            setMaterialColor(mesh.material, color);
-          })
-          .digest([...instancedArrowsGroups.keys()]);
+      const getArrowGeometry = arrowLength => {
+        const coneGeometry = new three.ConeGeometry(arrowLength * 0.25, arrowLength, state.linkDirectionalArrowResolution);
+        // Correct orientation
+        coneGeometry.translate(0, arrowLength / 2, 0);
+        coneGeometry.rotateX(Math.PI / 2);
+        return coneGeometry;
       }
 
+      const setMaterialColor = (material, color) => {
+        material.color = new three.Color(colorStr2Hex(color));
+        material.opacity = state.linkOpacity * 3 * colorAlpha(color);
+        material.transparent = material.opacity < 1;
+      };
+
+      if (hasAnyPropChanged(['linkCurvature'])) state.arrowDataMapper.clear();
+
+      state.arrowDataMapper
+        .onUpdateObj((obj, link) => {
+          const arrowLength = arrowLengthAccessor(link);
+          if (!obj.geometry.type.match(/^Cone(Buffer)?Geometry$/)
+            || obj.geometry.parameters.height !== arrowLength
+            || obj.geometry.parameters.radialSegments !== state.linkDirectionalArrowResolution
+          ) {
+            obj.geometry.dispose();
+            obj.geometry = getArrowGeometry(arrowLength);
+          }
+
+          setMaterialColor(obj.material, arrowColorAccessor(link));
+        })
+        .digest(individualArrowLinks);
+
+      const instancedArrowsGroups = new Map(
+        indexBy(instancedArrowLinks, [arrowColorAccessor, arrowLengthAccessor], true, true)
+          .map(({ keys: [color, len], vals: links }) => [links, { color, len: +len }])
+      );
+      preserveMapperAssignment(instancedArrowsGroups, state.instancedArrowsDataMapper);
+
+      if (hasAnyPropChanged(['linkCurvature'])) state.instancedArrowsDataMapper.clear();
+
+      state.instancedArrowsDataMapper
+        .onUpdateObj((mesh, links) => {
+          const { color, len } = instancedArrowsGroups.get(links);
+          mesh.geometry?.dispose();
+          mesh.geometry = getArrowGeometry(len);
+          setMaterialColor(mesh.material, color);
+        })
+        .digest([...instancedArrowsGroups.keys()]);
+
       // Photon particles digest cycle
-      if (state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) {
+      if ((state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) && hasAnyPropChanged([
+          'graphData',
+          'linkColor',
+          'linkVisibility',
+          'linkOpacity',
+          'linkDirectionalParticles',
+          'linkDirectionalParticleWidth',
+          'linkDirectionalParticleColor',
+          'linkDirectionalParticleResolution',
+          'linkDirectionalParticleThreeObject',
+          'optimizeLinkRendering'
+        ])) {
         const particlesAccessor = accessorFn(state.linkDirectionalParticles);
         const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
         const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 100) / 100 / 2;
         const _particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
-        const particleColorAccessor = d => _particleColorAccessor(d) || colorAccessor(d) || '#f0f0f0';
+        const _linkColorAccessor = accessorFn(state.linkColor);
+        const particleColorAccessor = d => _particleColorAccessor(d) || _linkColorAccessor(d) || '#f0f0f0';
         const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
+        const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
+
+        const linkVisibilityAccessor = accessorFn(state.linkVisibility);
+        const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
 
         const particleMaterialCache = {};
         const getParticleMaterial = color => {
@@ -1233,7 +1296,9 @@ export default Kapsule({
           return [...new Array(count)].map((_, idx) => ({ link, idx, count, radius, color }));
         }).flat();
         const particleGroups = new Map(Object.entries(indexBy(instancedParticles, 'color')).map(e => e.reverse()));
-        preserveMapperAssignment(particleGroups, state.instancedParticlesDataMapper, (a, b) => a.every((da , i) => da.link === b[i].link && da.idx === b[i].idx));
+        preserveMapperAssignment(particleGroups, state.instancedParticlesDataMapper, (a, b) => a.every((da , i) => da.link === b[i].link && da.idx === b[i].idx && da.radius === b[i].radius));
+
+        if (hasAnyPropChanged(['linkDirectionalParticleResolution'])) state.instancedParticlesDataMapper.clear();
 
         const mat4 = new three.Matrix4();
         state.instancedParticlesDataMapper
@@ -1268,6 +1333,20 @@ function setInstanceTransform(mesh, instanceIndex, start, end, stretch = false, 
   transform.scale.set(r, r, stretch ? length * 1.01 : 1);
   transform.updateMatrix();
   mesh.setMatrixAt(instanceIndex, transform.matrix);
+}
+
+function setMatrixScale(mat4, x, y, z) {
+  const posV = new three.Vector3();
+  const quat = new three.Quaternion();
+  const scV = new three.Vector3();
+  mat4.decompose(posV, quat, scV);
+  if ((x && x !== scV.x) || (y && y !== scV.y) || (z && z !== scV.z)) {
+    x && (scV.x = x);
+    y && (scV.y = y);
+    z && (scV.z = z);
+    mat4.compose(posV, quat, scV);
+  }
+  return mat4;
 }
 
 function createLinkCylinderGeometry(radius, resolution, openEnded = false) {
