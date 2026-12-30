@@ -125,7 +125,7 @@ export default Kapsule({
     },
     d3ReheatSimulation: function(state) {
       state.d3Engine.reheat();
-      state.resetCountdown();
+      this.resetCountdown();
       return this;
     },
     // reset cooldown state
