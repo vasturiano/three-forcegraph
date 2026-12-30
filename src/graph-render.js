@@ -1190,127 +1190,127 @@ export default Kapsule({
           setMaterialColor(mesh.material, color);
         })
         .digest([...instancedArrowsGroups.keys()]);
+    }
 
-      // Photon particles digest cycle
-      if ((state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) && hasAnyPropChanged([
-          'graphData',
-          'linkColor',
-          'linkVisibility',
-          'linkOpacity',
-          'linkDirectionalParticles',
-          'linkDirectionalParticleWidth',
-          'linkDirectionalParticleColor',
-          'linkDirectionalParticleResolution',
-          'linkDirectionalParticleThreeObject',
-          'optimizeLinkRendering'
-        ])) {
-        const particlesAccessor = accessorFn(state.linkDirectionalParticles);
-        const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
-        const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 100) / 100 / 2;
-        const _particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
-        const _linkColorAccessor = accessorFn(state.linkColor);
-        const particleColorAccessor = d => _particleColorAccessor(d) || _linkColorAccessor(d) || '#f0f0f0';
-        const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
-        const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
+    // Photon particles digest cycle
+    if ((state.linkDirectionalParticles || changedProps.hasOwnProperty('linkDirectionalParticles')) && hasAnyPropChanged([
+      'graphData',
+      'linkColor',
+      'linkVisibility',
+      'linkOpacity',
+      'linkDirectionalParticles',
+      'linkDirectionalParticleWidth',
+      'linkDirectionalParticleColor',
+      'linkDirectionalParticleResolution',
+      'linkDirectionalParticleThreeObject',
+      'optimizeLinkRendering'
+    ])) {
+      const particlesAccessor = accessorFn(state.linkDirectionalParticles);
+      const particleWidthAccessor = accessorFn(state.linkDirectionalParticleWidth);
+      const particleRadiusAccessor = d => Math.ceil(particleWidthAccessor(d) * 100) / 100 / 2;
+      const _particleColorAccessor = accessorFn(state.linkDirectionalParticleColor);
+      const _linkColorAccessor = accessorFn(state.linkColor);
+      const particleColorAccessor = d => _particleColorAccessor(d) || _linkColorAccessor(d) || '#f0f0f0';
+      const particleObjectAccessor = accessorFn(state.linkDirectionalParticleThreeObject);
+      const optimizeLinkRenderingAccessor = accessorFn(state.optimizeLinkRendering);
 
-        const linkVisibilityAccessor = accessorFn(state.linkVisibility);
-        const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
+      const linkVisibilityAccessor = accessorFn(state.linkVisibility);
+      const visibleLinks = state.graphData.links.filter(linkVisibilityAccessor);
 
-        const particleMaterialCache = {};
-        const getParticleMaterial = color => {
-          if (!particleMaterialCache.hasOwnProperty(color)) {
-            const materialColor = new three.Color(colorStr2Hex(color));
-            const opacity = state.linkOpacity * 3;
-            particleMaterialCache[color] = new three.MeshLambertMaterial({
-              color: materialColor,
-              transparent: opacity < 1,
-              opacity
-            });
-          }
-          return particleMaterialCache[color];
+      const particleMaterialCache = {};
+      const getParticleMaterial = color => {
+        if (!particleMaterialCache.hasOwnProperty(color)) {
+          const materialColor = new three.Color(colorStr2Hex(color));
+          const opacity = state.linkOpacity * 3;
+          particleMaterialCache[color] = new three.MeshLambertMaterial({
+            color: materialColor,
+            transparent: opacity < 1,
+            opacity
+          });
         }
-
-        const visibleParticleLinks = visibleLinks.filter(particlesAccessor);
-        const instancedParticleLinks = visibleParticleLinks.filter(link => optimizeLinkRenderingAccessor(link) && !particleObjectAccessor(link));
-        const instancedParticleLinkSet = new Set(instancedParticleLinks);
-        const individualParticleLinks = visibleParticleLinks.filter(link => !instancedParticleLinkSet.has(link));
-
-        const particleGeometriesCache = {}; // indexed by particle radius
-        state.particlesDataMapper
-          .onUpdateObj((obj, link) => {
-            const curPhoton = !!obj.children.length && obj.children[0];
-            const customObj = particleObjectAccessor(link);
-
-            let particleGeometry, particleMaterial;
-            if (customObj) {
-              particleGeometry = customObj.geometry;
-              particleMaterial = customObj.material;
-            } else {
-              const photonR = particleRadiusAccessor(link);
-              const numSegments = state.linkDirectionalParticleResolution;
-
-              if (curPhoton
-                && curPhoton.geometry.parameters.radius === photonR
-                && curPhoton.geometry.parameters.widthSegments === numSegments) {
-                particleGeometry = curPhoton.geometry;
-              } else {
-                if (!particleGeometriesCache.hasOwnProperty(photonR)) {
-                  particleGeometriesCache[photonR] = new three.SphereGeometry(photonR, numSegments, numSegments);
-                }
-                particleGeometry = particleGeometriesCache[photonR];
-              }
-
-              const photonColor = particleColorAccessor(link);
-              particleMaterial = getParticleMaterial(photonColor);
-
-              if (curPhoton
-                && curPhoton.material.color.equals(particleMaterial.color)
-                && curPhoton.material.opacity === particleMaterial.opacity
-              ) {
-                particleMaterial = curPhoton.material;
-              }
-            }
-
-            if (curPhoton) {
-              // Dispose of previous particles
-              curPhoton.geometry !== particleGeometry && curPhoton.geometry.dispose();
-              curPhoton.material !== particleMaterial && curPhoton.material.dispose();
-            }
-
-            const numPhotons = Math.round(Math.abs(particlesAccessor(link)));
-            if (curPhoton?.count !== numPhotons) {
-              curPhoton && emptyObject(obj);
-              numPhotons && obj.add(new three.InstancedMesh(particleGeometry, particleMaterial, numPhotons));
-            } else {
-              curPhoton.geometry = particleGeometry;
-              curPhoton.material = particleMaterial;
-            }
-          })
-          .digest(individualParticleLinks);
-
-        // instanced particles
-        const instancedParticles = instancedParticleLinks.map(link => {
-          const radius = particleRadiusAccessor(link);
-          const color = particleColorAccessor(link);
-          const count = Math.round(Math.abs(particlesAccessor(link)));
-          return [...new Array(count)].map((_, idx) => ({ link, idx, count, radius, color }));
-        }).flat();
-        const particleGroups = new Map(Object.entries(indexBy(instancedParticles, 'color')).map(e => e.reverse()));
-        preserveMapperAssignment(particleGroups, state.instancedParticlesDataMapper, (a, b) => a.every((da , i) => da.link === b[i].link && da.idx === b[i].idx && da.radius === b[i].radius));
-
-        if (hasAnyPropChanged(['linkDirectionalParticleResolution'])) state.instancedParticlesDataMapper.clear();
-
-        const mat4 = new three.Matrix4();
-        state.instancedParticlesDataMapper
-          .onUpdateObj((mesh, particles) => {
-            // Set scaling matrices
-            particles.forEach(({ radius }, idx) => mesh.setMatrixAt(idx, mat4.makeScale(radius, radius, radius)));
-            // Set material
-            mesh.material?.dispose();
-            mesh.material = getParticleMaterial(particleGroups.get(particles));
-          })
-          .digest([...particleGroups.keys()]);
+        return particleMaterialCache[color];
       }
+
+      const visibleParticleLinks = visibleLinks.filter(particlesAccessor);
+      const instancedParticleLinks = visibleParticleLinks.filter(link => optimizeLinkRenderingAccessor(link) && !particleObjectAccessor(link));
+      const instancedParticleLinkSet = new Set(instancedParticleLinks);
+      const individualParticleLinks = visibleParticleLinks.filter(link => !instancedParticleLinkSet.has(link));
+
+      const particleGeometriesCache = {}; // indexed by particle radius
+      state.particlesDataMapper
+        .onUpdateObj((obj, link) => {
+          const curPhoton = !!obj.children.length && obj.children[0];
+          const customObj = particleObjectAccessor(link);
+
+          let particleGeometry, particleMaterial;
+          if (customObj) {
+            particleGeometry = customObj.geometry;
+            particleMaterial = customObj.material;
+          } else {
+            const photonR = particleRadiusAccessor(link);
+            const numSegments = state.linkDirectionalParticleResolution;
+
+            if (curPhoton
+              && curPhoton.geometry.parameters.radius === photonR
+              && curPhoton.geometry.parameters.widthSegments === numSegments) {
+              particleGeometry = curPhoton.geometry;
+            } else {
+              if (!particleGeometriesCache.hasOwnProperty(photonR)) {
+                particleGeometriesCache[photonR] = new three.SphereGeometry(photonR, numSegments, numSegments);
+              }
+              particleGeometry = particleGeometriesCache[photonR];
+            }
+
+            const photonColor = particleColorAccessor(link);
+            particleMaterial = getParticleMaterial(photonColor);
+
+            if (curPhoton
+              && curPhoton.material.color.equals(particleMaterial.color)
+              && curPhoton.material.opacity === particleMaterial.opacity
+            ) {
+              particleMaterial = curPhoton.material;
+            }
+          }
+
+          if (curPhoton) {
+            // Dispose of previous particles
+            curPhoton.geometry !== particleGeometry && curPhoton.geometry.dispose();
+            curPhoton.material !== particleMaterial && curPhoton.material.dispose();
+          }
+
+          const numPhotons = Math.round(Math.abs(particlesAccessor(link)));
+          if (curPhoton?.count !== numPhotons) {
+            curPhoton && emptyObject(obj);
+            numPhotons && obj.add(new three.InstancedMesh(particleGeometry, particleMaterial, numPhotons));
+          } else {
+            curPhoton.geometry = particleGeometry;
+            curPhoton.material = particleMaterial;
+          }
+        })
+        .digest(individualParticleLinks);
+
+      // instanced particles
+      const instancedParticles = instancedParticleLinks.map(link => {
+        const radius = particleRadiusAccessor(link);
+        const color = particleColorAccessor(link);
+        const count = Math.round(Math.abs(particlesAccessor(link)));
+        return [...new Array(count)].map((_, idx) => ({ link, idx, count, radius, color }));
+      }).flat();
+      const particleGroups = new Map(Object.entries(indexBy(instancedParticles, 'color')).map(e => e.reverse()));
+      preserveMapperAssignment(particleGroups, state.instancedParticlesDataMapper, (a, b) => a.every((da , i) => da.link === b[i].link && da.idx === b[i].idx && da.radius === b[i].radius));
+
+      if (hasAnyPropChanged(['linkDirectionalParticleResolution'])) state.instancedParticlesDataMapper.clear();
+
+      const mat4 = new three.Matrix4();
+      state.instancedParticlesDataMapper
+        .onUpdateObj((mesh, particles) => {
+          // Set scaling matrices
+          particles.forEach(({ radius }, idx) => mesh.setMatrixAt(idx, mat4.makeScale(radius, radius, radius)));
+          // Set material
+          mesh.material?.dispose();
+          mesh.material = getParticleMaterial(particleGroups.get(particles));
+        })
+        .digest([...particleGroups.keys()]);
     }
 
     state._flushObjects = false; // reset objects refresh flag
