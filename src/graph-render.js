@@ -492,7 +492,7 @@ export default Kapsule({
         });
 
         // Emitted particles
-        state.graphData.links.forEach(link => {
+        [...state.emittedParticleLinks].forEach(link => {
           const singleHopPhotons = link.__singleHopPhotonsObj?.children;
           if (!singleHopPhotons || !singleHopPhotons.length) return;
 
@@ -509,7 +509,9 @@ export default Kapsule({
 
             if (photon.__progressRatio >= 1 || photon.__progressRatio < 0) {
               // remove particle
-              photon.parent.remove(photon);
+              const parent = photon.parent;
+              parent.remove(photon);
+              if (!parent.children.length) state.emittedParticleLinks.delete(link);
               emptyObject(photon);
               return;
             }
@@ -533,6 +535,7 @@ export default Kapsule({
 
           state.graphScene.add(obj);
         }
+        state.emittedParticleLinks.add(link);
 
         let particleObj = accessorFn(state.linkDirectionalParticleThreeObject)(link);
         if (particleObj && state.linkDirectionalParticleThreeObject === particleObj) {
@@ -625,6 +628,10 @@ export default Kapsule({
       })));
     }
   },
+
+  stateInit: () => ({
+    emittedParticleLinks: new Set()
+  }),
 
   init(threeObj, state) {
     // Main three object to manipulate
@@ -986,6 +993,7 @@ export default Kapsule({
             singlePhotonsObj.parent.remove(singlePhotonsObj);
             emptyObject(singlePhotonsObj);
             delete obj.__data.__singleHopPhotonsObj;
+            state.emittedParticleLinks.delete(obj.__data);
           }
         })
         .onCreateObj(link => {

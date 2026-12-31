@@ -73,6 +73,7 @@ export default Kapsule({
     graphData: {
       default: { nodes: [], links: [] },
       onChange(graphData, state) {
+        state.rendering = false;
         state.engine.stop();  // Pause simulation immediately
 
         if (state.linkSource !== 'source' || state.linkTarget !== 'target')
@@ -138,7 +139,7 @@ export default Kapsule({
       const engineRunning = state.engine.running;
       engineRunning && state.engine.tick();
 
-      state.graphRender
+      state.rendering && state.graphRender
         .getNodePosition(n => state.engine.getNodePosition(n))
         .getLinkPosition(l => state.engine.getLinkPosition(l))
         .tickFrame(engineRunning);
@@ -190,6 +191,7 @@ export default Kapsule({
       'dagNodeFilter',
       'dagLevelDistance'
     ])) {
+      state.rendering = false;
       state.engine.stop(); // Pause simulation
 
       // Feed data to force-directed layout
@@ -198,6 +200,7 @@ export default Kapsule({
       state.engine.data = state.graphData;
 
       state.engine.run(); // resume simulation
+      state.rendering = true;
     }
 
     state.onFinishUpdate();
