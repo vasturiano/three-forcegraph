@@ -61,11 +61,14 @@ export default Kapsule({
           state.fetchingJson = true;
           state.onLoading();
 
-          fetch(jsonUrl).then(r => r.json()).then(json => {
-            state.fetchingJson = false;
+          fetch(jsonUrl).then(r => {
+            if (!r.ok) throw new Error(`Failed to load ${jsonUrl}: ${r.status} ${r.statusText}`);
+            return r.json();
+          }).then(json => {
             state.onFinishLoading(json);
             this.graphData(json);
-          });
+          }).catch(err => console.error(err))
+            .finally(() => state.fetchingJson = false);
         }
       },
       triggerUpdate: false
